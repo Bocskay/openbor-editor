@@ -14,6 +14,8 @@ import { ModelsTable } from "./components/ModelsTable";
 import { TextEditor } from "./components/TextEditor";
 import { NameDialog, ImagePicker, NewEntityDialog, NewEntityResult } from "./components/Dialogs";
 import { newEntityText } from "./core/newEntity";
+import { LevelView, EntityPreview } from "./components/LevelView";
+import { zBoundsFor, screenSize, parseLevel } from "./core/level";
 import { ANIM_NAMES } from "./core/schema/docs";
 import * as ops from "./core/animOps";
 import "./App.css";
@@ -46,6 +48,12 @@ function lsSet(k: string, v: string) {
 }
 
 /** "4.0 Build 7533 (G:/OpenBOR)" style label from an engine path. */
+/** Folder of a stage's first image layer, for the image picker. */
+function parseLevelLayersDir(doc: TextDoc): string {
+  const p = parseLevel(doc).layers[0]?.path ?? "data/bgs/x";
+  return "Data/" + p.slice(5, p.lastIndexOf("/"));
+}
+
 function engineLabel(p: string): string {
   const build = /build[ ._-]?(\d{3,5})/i.exec(p)?.[1];
   const ver = /v?(\d)\.(\d)/i.exec(p.split(/[\\/]/).find((s) => /v?\d\.\d/.test(s)) ?? "")?.slice(1, 3).join(".");
@@ -79,6 +87,8 @@ export default function App() {
   const [showProblems, setShowProblems] = useState(false);
   const [engines, setEngines] = useState<string[]>([]);
   const [dialog, setDialog] = useState<React.ReactNode>(null);
+  const [levelsDoc, setLevelsDoc] = useState<TextDoc | null>(null);
+  const [videoDoc, setVideoDoc] = useState<TextDoc | null>(null);
 
   const od = current ? docs[current] : null;
   const entity = useMemo(() => (od ? parseEntity(od.doc) : null), [od?.doc]);
@@ -88,7 +98,7 @@ export default function App() {
   const dirty = (d: OpenDoc) => serialize(d.doc) !== d.savedText;
   const anyDirty = Object.values(docs).some(dirty);
   const odKind = od ? kindOf(kinds, od.rel) : "other";
-  const hasVisual = !!entity?.anims.length || odKind === "models" || odKind === "entity";
+  const hasVisual = !!entity?.anims.length || odKind === "models" || odKind === "entity" || odKind === "level";
   const modelsRel = useMemo(() => resolveRef(index, "data/models.txt").path, [index]);
   // Keep the sidebar's entity list in step with edits to models.txt.
   const modelsDocLive = modelsRel ? docs[modelsRel]?.doc : undefined;
@@ -128,6 +138,8 @@ export default function App() {
       const modelsDoc = await readDoc(resolveRef(idx, "data/models.txt").path);
       const levelsDoc = await readDoc(resolveRef(idx, "data/levels.txt").path);
       setModels(modelsDoc ? parseModels(modelsDoc) : null);
+      setLevelsDoc(levelsDoc);
+      setVideoDoc(await readDoc(resolveRef(idx, "data/video.txt").path).catch(() => null));
       const k = classifyFiles(idx, modelsDoc, levelsDoc);
       setKinds(k);
       setStatus(`Checking ${k.size} files…`);
@@ -373,11 +385,48 @@ export default function App() {
   const absOf = (rel: string) => (root ? joinPath(root, rel) : rel);
   const animNames = entity?.anims.map((a) => a.name) ?? [];
 
-  const pickImages = (title: string, multi: boolean, then: (paths: string[]) => void) =>
+  // ---------- stages ----------
+  const previewCache = useRef(new Map<string, Promise<EntityPreview | null>>());
+  useEffect(() => previewCache.current.clear(), [root]);
+  /** First frame of an entity's idle (or first) animation, for drawing spawns. */
+  const entityPreview = useCallback(
+    (name: string): Promise<EntityPreview | null> => {
+      const key = name.toLowerCase();
+      let p = previewCache.current.get(key);
+      if (!p) {
+        p = (async () => {
+          const entry = models?.entries.find((e) => e.name.toLowerCase() === key);
+          const rel = entry ? resolveRef(index, entry.path).path : null;
+          if (!rel || !root) return null;
+          const edoc = docs[rel]?.doc ?? parseText((await api.readText(joinPath(root, rel))).text);
+          const ent = parseEntity(edoc);
+          const a = ent.anims.find((x) => x.name.toLowerCase() === "idle" && x.frames.length) ?? ent.anims.find((x) => x.frames.length);
+          const f = a?.frames[0];
+          const abs = f ? absFor(f.path) : null;
+          const sprite = abs ? await loadSprite(abs) : null;
+          return sprite && f ? { sprite, offset: f.state.offset } : null;
+        })().catch(() => null);
+        previewCache.current.set(key, p);
+      }
+      return p;
+    },
+    // Deliberately not on docs: previews are a guide, refreshed when the project reopens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [models, index, root, absFor],
+  );
+  const levelZ = useMemo(() => (levelsDoc && od && odKind === "level" ? zBoundsFor(levelsDoc, "data/" + od.rel.slice(5)) : null), [levelsDoc, od?.rel, odKind]);
+  const screen = useMemo(() => screenSize(videoDoc), [videoDoc]);
+  const levelAbs = useCallback((p: string) => absFor(p), [absFor]);
+  const openLine = useCallback((line: number) => {
+    setView("text");
+    setReveal({ line, nonce: Date.now() });
+  }, []);
+
+  const pickImages = (title: string, multi: boolean, then: (paths: string[]) => void, startDir?: string) =>
     setDialog(
       <ImagePicker
         files={index.files}
-        startDir={frameDir()}
+        startDir={startDir ?? frameDir()}
         multi={multi}
         absFor={absOf}
         title={title}
@@ -719,7 +768,23 @@ export default function App() {
                 </div>
               </div>
 
-              {view === "visual" && odKind === "models" ? (
+              {view === "visual" && odKind === "level" ? (
+                <LevelView
+                  key={od.rel}
+                  doc={od.doc}
+                  onApply={applyDoc}
+                  absFor={levelAbs}
+                  zBounds={levelZ}
+                  screen={screen}
+                  entityNames={models?.entries.map((e) => e.name) ?? []}
+                  entityPreview={entityPreview}
+                  pickImage={(title, then) => {
+                    const first = parseLevelLayersDir(od.doc);
+                    pickImages(title, false, ([p]) => then(p), first);
+                  }}
+                  onOpenLine={openLine}
+                />
+              ) : view === "visual" && odKind === "models" ? (
                 <ModelsTable doc={od.doc} index={index} onApply={applyDoc} onOpen={openFile} />
               ) : view === "visual" && odKind === "entity" && !entity?.anims.length ? (
                 <div className="empty">

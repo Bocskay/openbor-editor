@@ -315,6 +315,22 @@ export function addSpawn(doc: TextDoc, lv: Level, s: NewSpawn): TextDoc {
   return insertEntryLines(doc, lv, s.at, lines);
 }
 
+/** Add a control entry such as `wait` or `group 2 3`, kept in `at` order. */
+export function addControlEntry(doc: TextDoc, lv: Level, command: string, at: number): TextDoc {
+  const st = styleNear(doc, lv.entries[0]?.start);
+  return insertEntryLines(doc, lv, at, [`${st.indent}${command}`, `${st.indent}at${st.sep}${fmt(at)}`]);
+}
+
+/** Change an entry's `at`, moving the entry to keep the file sorted. */
+export function setEntryAt(doc: TextDoc, lv: Level, e: SpawnEntry, at: number): TextDoc {
+  if (at === e.at) return doc;
+  if (e.kind === "spawn") return moveSpawn(doc, lv, e, { at });
+  doc = replaceLine(doc, e.atLine, rewriteArgs(doc.lines[e.atLine].text, [fmt(at)]));
+  const texts = entryText(doc, e);
+  const without = deleteEntry(doc, e);
+  return insertEntryLines(without, parseLevel(without), at, texts);
+}
+
 /** Set (or add) a single-value command inside an entry, e.g. health, alias, map. Empty value removes it. */
 export function setEntryCommand(doc: TextDoc, e: SpawnEntry, command: string, args: string[] | null): TextDoc {
   const own = e.commands.filter((c) => c.command === command).pop();

@@ -636,3 +636,117 @@ button.primary {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* ---------- stage editor ---------- */
+.level-view {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+.level-host {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  position: relative;
+}
+.level-host canvas {
+  display: block;
+  touch-action: none;
+}
+.camera-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-top: 1px solid var(--line);
+}
+.camera-bar label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.camera-bar input[type="range"] {
+  width: 260px;
+}
+.level-inspector {
+  width: 290px;
+}
+.level-inspector .muted {
+  margin: 0 0 8px;
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 11px;
+  color: var(--muted);
+  flex: 1;
+}
+.field input,
+.field select {
+  width: 100%;
+}
+.layer-list,
+.entry-list {
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 0;
+}
+.layer-list li {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 0;
+  font-size: 12px;
+}
+.layer-list li.off {
+  opacity: 0.5;
+}
+.layer-kind {
+  width: 84px;
+  flex: none;
+}
+.layer-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+}
+.layer-path.bad {
+  color: var(--hit);
+}
+.layer-list button {
+  padding: 0 6px;
+}
+.entry-list {
+  max-height: 260px;
+  overflow-y: auto;
+}
+.entry-list li {
+  padding: 2px 4px;
+  font-size: 12px;
+  cursor: pointer;
+  border-radius: 3px;
+}
+.entry-list li:hover {
+  background: var(--panel-2);
+}
+.entry-list li.wait,
+.entry-list li.group {
+  color: #93c5fd;
+}
+.entry-list .at {
+  display: inline-block;
+  width: 42px;
+  color: var(--muted);
+  text-align: right;
+  margin-right: 6px;
+}
+.other-cmds {
+  font-size: 11px;
+  margin-bottom: 8px;
+}
