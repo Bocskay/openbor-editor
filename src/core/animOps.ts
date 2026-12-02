@@ -120,7 +120,7 @@ function writeOwn(doc: TextDoc, frame: Frame, prop: "delay", value: number): Tex
 // ---------- frames ----------
 
 /** Insert frames after `afterFrame` (-1 = before the first). They take that frame's state. */
-export function insertFrames(doc: TextDoc, entity: Entity, animIndex: number, afterFrame: number, paths: string[]): TextDoc {
+function insertFramesRaw(doc: TextDoc, entity: Entity, animIndex: number, afterFrame: number, paths: string[]): TextDoc {
   const anim = entity.anims[animIndex];
   const ref = anim.frames[Math.max(afterFrame, 0)];
   if (!ref) return doc;
@@ -152,7 +152,7 @@ export function setFramePath(doc: TextDoc, entity: Entity, animIndex: number, fr
  * removing the `frame` line alone keeps every other frame as it was. Lines in
  * the frame's region that become pointless are removed too.
  */
-export function deleteFrame(doc: TextDoc, entity: Entity, animIndex: number, frameIndex: number): TextDoc {
+function deleteFrameRaw(doc: TextDoc, entity: Entity, animIndex: number, frameIndex: number): TextDoc {
   const anim = entity.anims[animIndex];
   const f = anim.frames[frameIndex];
   if (anim.frames.length <= 1) return doc;
@@ -197,7 +197,7 @@ function takeOneShots(doc: TextDoc, entity: Entity, animIndex: number, frameInde
 }
 
 /** Swap a frame with its neighbour (dir -1 = earlier, +1 = later). */
-export function moveFrame(doc: TextDoc, entity: Entity, animIndex: number, frameIndex: number, dir: -1 | 1): TextDoc {
+function moveFrameRaw(doc: TextDoc, entity: Entity, animIndex: number, frameIndex: number, dir: -1 | 1): TextDoc {
   const anim = entity.anims[animIndex];
   const a = Math.min(frameIndex, frameIndex + dir);
   const b = a + 1;
@@ -223,3 +223,83 @@ export function moveFrame(doc: TextDoc, entity: Entity, animIndex: number, frame
   return doc;
 }
 
+
+// ---------- frame references ----------
+
+/**
+ * Commands whose arguments are frame numbers, and which arguments (1-based).
+ * From the engine's model loader (GET_FRAME_ARG in openbor.c) plus `loop`
+ * start/end and the 3.x `counterframe`.
+ */
+export const FRAME_REFS: Record<string, number[]> = {
+  loop: [2, 3],
+  jumpframe: [1],
+  landframe: [1],
+  dropframe: [1],
+  flipframe: [1],
+  quakeframe: [1],
+  shootframe: [1],
+  throwframe: [1],
+  pshotframe: [1],
+  pshotframew: [1],
+  pshotframeno: [1],
+  tossframe: [1],
+  pbombframe: [1],
+  spawnframe: [1],
+  summonframe: [1],
+  unsummonframe: [1],
+  weaponframe: [1],
+  counterrange: [1, 2],
+  counterframe: [1],
+};
+
+/** Rewrite every frame number inside one animation through `map`. */
+const RANGES = new Set(["loop", "counterrange"]);
+
+export function remapFrameRefs(doc: TextDoc, animIndex: number, map: (frame: number) => number, pointsOnly = false): TextDoc {
+  const anim = parseEntity(doc).anims[animIndex];
+  if (!anim) return doc;
+  for (let l = anim.line + 1; l < anim.end; l++) {
+    const text = doc.lines[l].text;
+    const toks = tokenize(text).tokens.map((t) => t.value);
+    const cmd = toks[0]?.toLowerCase() ?? "";
+    const pos = FRAME_REFS[cmd];
+    if (!pos || (pointsOnly && RANGES.has(cmd))) continue;
+    const args = toks.slice(1);
+    let changed = false;
+    for (const p of pos) {
+      const v = args[p - 1];
+      if (v === undefined || !/^\d+$/.test(v)) continue;
+      const n = String(map(parseInt(v, 10)));
+      if (n !== v) {
+        args[p - 1] = n;
+        changed = true;
+      }
+    }
+    if (changed) doc = replaceLine(doc, l, rewriteArgs(text, args));
+  }
+  return doc;
+}
+
+/** Insert frames after `afterFrame` (-1 = before the first). They take that frame's state; frame references follow their frames. */
+export function insertFrames(doc: TextDoc, entity: Entity, animIndex: number, afterFrame: number, paths: string[]): TextDoc {
+  const out = insertFramesRaw(doc, entity, animIndex, afterFrame, paths);
+  return out === doc ? doc : remapFrameRefs(out, animIndex, (i) => (i > afterFrame ? i + paths.length : i));
+}
+
+/** Delete a frame (see deleteFrameRaw). References to later frames shift down; references to it move to its successor. */
+export function deleteFrame(doc: TextDoc, entity: Entity, animIndex: number, frameIndex: number): TextDoc {
+  const out = deleteFrameRaw(doc, entity, animIndex, frameIndex);
+  if (out === doc) return doc;
+  const last = entity.anims[animIndex].frames.length - 2;
+  // loop's end frame may equal the frame count, so only clamp point references below.
+  return remapFrameRefs(out, animIndex, (i) => (i > frameIndex ? i - 1 : i === frameIndex ? Math.min(i, last) : i));
+}
+
+/** Swap a frame with its neighbour; single-frame references follow the frames, ranges stay as they are. */
+export function moveFrame(doc: TextDoc, entity: Entity, animIndex: number, frameIndex: number, dir: -1 | 1): TextDoc {
+  const out = moveFrameRaw(doc, entity, animIndex, frameIndex, dir);
+  if (out === doc) return doc;
+  const a = Math.min(frameIndex, frameIndex + dir);
+  return remapFrameRefs(out, animIndex, (i) => (i === a ? a + 1 : i === a + 1 ? a : i), true);
+}

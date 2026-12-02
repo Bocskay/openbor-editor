@@ -116,3 +116,19 @@ describe("new entity template", () => {
     expect(text.endsWith("\r\n")).toBe(true);
   });
 });
+
+describe("frame references", () => {
+  const src = "anim attack1\n\tloop 1 1 3\n\tjumpframe 2 3\n\tcounterrange 1 2 1 1\n\tframe a\n\tframe b\n\tframe c\n\tframe d\nanim idle\n\tjumpframe 2\n\tframe x\n";
+  const doc = parseText(src);
+  const e = parseEntity(doc);
+  const lines = (d: TextDoc) => serialize(d).split("\n");
+  it("shift on insert", () => {
+    expect(lines(insertFrames(doc, e, 0, 0, ["n"])).slice(1, 4)).toEqual(["\tloop 1 2 4", "\tjumpframe 3 3", "\tcounterrange 2 3 1 1"]);
+  });
+  it("follow a deleted or moved frame, and stay inside their animation", () => {
+    const del = lines(deleteFrame(doc, e, 0, 1));
+    expect(del.slice(1, 4)).toEqual(["\tloop 1 1 2", "\tjumpframe 1 3", "\tcounterrange 1 1 1 1"]);
+    expect(del).toContain("\tjumpframe 2");
+    expect(lines(moveFrame(doc, e, 0, 1, 1)).slice(1, 4)).toEqual(["\tloop 1 1 3", "\tjumpframe 1 3", "\tcounterrange 1 2 1 1"]);
+  });
+});
