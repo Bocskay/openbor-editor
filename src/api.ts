@@ -1,0 +1,35 @@
+/** Typed wrappers around the Rust commands in src-tauri/src/lib.rs. */
+import { invoke as tauriInvoke } from "@tauri-apps/api/core";
+
+export interface TextFile {
+  text: string;
+  encoding: string;
+}
+
+/** True inside the Tauri window; false in a plain browser during `vite dev` (see devBridge.ts). */
+export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+async function invoke<T>(cmd: string, args: Record<string, unknown>): Promise<T> {
+  if (inTauri) return tauriInvoke<T>(cmd, args);
+  if (cmd === "read_bytes") {
+    const r = await fetch(`/__dev/bytes?path=${encodeURIComponent(String(args.path))}`);
+    if (!r.ok) throw new Error(await r.text());
+    return (await r.arrayBuffer()) as T;
+  }
+  const r = await fetch("/__dev/invoke", { method: "POST", body: JSON.stringify({ cmd, args }) });
+  const j = await r.json();
+  if (j.err) throw new Error(j.err);
+  return j.ok as T;
+}
+
+export const api = {
+  findModuleRoot: (path: string) => invoke<string>("find_module_root", { path }),
+  listFiles: (root: string) => invoke<string[]>("list_files", { root }),
+  readText: (path: string) => invoke<TextFile>("read_text", { path }),
+  /** Returns the backup path, or null when nothing changed or the file is new. */
+  writeText: (root: string, rel: string, text: string, encoding: string) =>
+    invoke<string | null>("write_text", { root, rel, text, encoding }),
+  readBytes: (path: string) => invoke<ArrayBuffer>("read_bytes", { path }),
+  guessEngine: (root: string) => invoke<string | null>("guess_engine", { root }),
+  play: (root: string, engine: string) => invoke<number>("play", { root, engine }),
+};

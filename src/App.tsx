@@ -1,51 +1,524 @@
-import { useState } from "react";
-import reactLogo from "./assets/react.svg";
-import { invoke } from "@tauri-apps/api/core";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { listen } from "@tauri-apps/api/event";
+import { api, inTauri } from "./api";
+import { TextDoc, parseText, serialize } from "./core/text";
+import { parseEntity, setFrameProp, FrameProp, FrameState } from "./core/entity";
+import { parseModels, ModelsFile } from "./core/models";
+import { FileIndex, buildIndex, resolveRef, joinPath } from "./core/paths";
+import { loadSprite, clearSpriteCache, Sprite } from "./images";
+import { AnimCanvas, Tool } from "./components/AnimCanvas";
+import { Inspector } from "./components/Inspector";
+import { TextEditor } from "./components/TextEditor";
 import "./App.css";
 
-function App() {
-  const [greetMsg, setGreetMsg] = useState("");
-  const [name, setName] = useState("");
-
-  async function greet() {
-    // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
-    setGreetMsg(await invoke("greet", { name }));
-  }
-
-  return (
-    <main className="container">
-      <h1>Welcome to Tauri + React</h1>
-
-      <div className="row">
-        <a href="https://vite.dev" target="_blank">
-          <img src="/vite.svg" className="logo vite" alt="Vite logo" />
-        </a>
-        <a href="https://tauri.app" target="_blank">
-          <img src="/tauri.svg" className="logo tauri" alt="Tauri logo" />
-        </a>
-        <a href="https://react.dev" target="_blank">
-          <img src={reactLogo} className="logo react" alt="React logo" />
-        </a>
-      </div>
-      <p>Click on the Tauri, Vite, and React logos to learn more.</p>
-
-      <form
-        className="row"
-        onSubmit={(e) => {
-          e.preventDefault();
-          greet();
-        }}
-      >
-        <input
-          id="greet-input"
-          onChange={(e) => setName(e.currentTarget.value)}
-          placeholder="Enter a name..."
-        />
-        <button type="submit">Greet</button>
-      </form>
-      <p>{greetMsg}</p>
-    </main>
-  );
+interface OpenDoc {
+  rel: string;
+  doc: TextDoc;
+  encoding: string;
+  savedText: string;
+  past: TextDoc[];
+  future: TextDoc[];
 }
 
-export default App;
+const LS_LAST = "openbor-editor.lastProject";
+const LS_ENGINE = "openbor-editor.engine";
+
+function lsGet(k: string) {
+  try {
+    return localStorage.getItem(k);
+  } catch {
+    return null;
+  }
+}
+function lsSet(k: string, v: string) {
+  try {
+    localStorage.setItem(k, v);
+  } catch {
+    /* ignore */
+  }
+}
+
+export default function App() {
+  const [root, setRoot] = useState<string | null>(null);
+  const [index, setIndex] = useState<FileIndex>(buildIndex([]));
+  const [models, setModels] = useState<ModelsFile | null>(null);
+  const [docs, setDocs] = useState<Record<string, OpenDoc>>({});
+  const [current, setCurrent] = useState<string | null>(null);
+  const [animIdx, setAnimIdx] = useState(0);
+  const [frameIdx, setFrameIdx] = useState(0);
+  const [tool, setTool] = useState<Tool>("offset");
+  const [zoom, setZoom] = useState(2);
+  const [view, setView] = useState<"visual" | "text">("visual");
+  const [onionOn, setOnionOn] = useState(true);
+  const [playing, setPlaying] = useState(false);
+  const [filter, setFilter] = useState("");
+  const [status, setStatus] = useState("Open a module folder to start.");
+  const [engine, setEngine] = useState(lsGet(LS_ENGINE) ?? "");
+  const [running, setRunning] = useState(false);
+  const [log, setLog] = useState<string | null>(null);
+  const [reveal, setReveal] = useState<{ line: number; nonce: number } | null>(null);
+  const [sprite, setSprite] = useState<Sprite | null>(null);
+  const [onionSprite, setOnionSprite] = useState<Sprite | null>(null);
+
+  const od = current ? docs[current] : null;
+  const entity = useMemo(() => (od ? parseEntity(od.doc) : null), [od?.doc]);
+  const anim = entity?.anims[animIdx] ?? null;
+  const frame = anim?.frames[frameIdx] ?? null;
+  const prevFrame = anim && frameIdx > 0 ? anim.frames[frameIdx - 1] : null;
+  const dirty = (d: OpenDoc) => serialize(d.doc) !== d.savedText;
+  const anyDirty = Object.values(docs).some(dirty);
+
+  // ---------- project ----------
+  const openProject = useCallback(async (picked: string) => {
+    try {
+      const r = await api.findModuleRoot(picked);
+      const files = await api.listFiles(r);
+      const idx = buildIndex(files);
+      clearSpriteCache();
+      setRoot(r);
+      setIndex(idx);
+      setDocs({});
+      setCurrent(null);
+      setLog(null);
+      lsSet(LS_LAST, r);
+      const m = resolveRef(idx, "data/models.txt").path;
+      if (m) {
+        const t = await api.readText(joinPath(r, m));
+        setModels(parseModels(parseText(t.text)));
+      } else setModels(null);
+      if (!lsGet(LS_ENGINE)) {
+        const g = await api.guessEngine(r);
+        if (g) {
+          setEngine(g);
+          lsSet(LS_ENGINE, g);
+        }
+      }
+      setStatus(`Opened ${r} (${files.length} files)`);
+    } catch (e) {
+      setStatus(String(e));
+    }
+  }, []);
+
+  useEffect(() => {
+    const last = lsGet(LS_LAST);
+    if (last) openProject(last);
+  }, [openProject]);
+
+  const pickProject = async () => {
+    const dir = inTauri
+      ? await openDialog({ directory: true, title: "Pick a module folder (the one containing data)" })
+      : window.prompt("Module folder path");
+    if (typeof dir === "string") openProject(dir);
+  };
+
+  const openFile = useCallback(
+    async (rel: string, line?: number) => {
+      if (!root) return;
+      if (!docs[rel]) {
+        try {
+          const t = await api.readText(joinPath(root, rel));
+          const doc = parseText(t.text);
+          setDocs((d) => ({ ...d, [rel]: { rel, doc, encoding: t.encoding, savedText: t.text, past: [], future: [] } }));
+        } catch (e) {
+          setStatus(String(e));
+          return;
+        }
+      }
+      setCurrent(rel);
+      setAnimIdx(0);
+      setFrameIdx(0);
+      setPlaying(false);
+      if (line) {
+        setView("text");
+        setReveal({ line, nonce: Date.now() });
+      }
+    },
+    [root, docs],
+  );
+
+  // ---------- editing ----------
+  const applyDoc = useCallback(
+    (doc: TextDoc) => {
+      if (!current) return;
+      setDocs((d) => {
+        const o = d[current];
+        if (!o || o.doc === doc) return d;
+        return { ...d, [current]: { ...o, doc, past: [...o.past.slice(-199), o.doc], future: [] } };
+      });
+    },
+    [current],
+  );
+
+  const setProp = (prop: FrameProp, value: FrameState[FrameProp]) => {
+    if (!od || !entity) return;
+    applyDoc(setFrameProp(od.doc, entity, animIdx, frameIdx, prop, value));
+  };
+
+  const undo = useCallback(() => {
+    if (!current) return;
+    setDocs((d) => {
+      const o = d[current];
+      if (!o?.past.length) return d;
+      return { ...d, [current]: { ...o, doc: o.past[o.past.length - 1], past: o.past.slice(0, -1), future: [o.doc, ...o.future] } };
+    });
+  }, [current]);
+
+  const redo = useCallback(() => {
+    if (!current) return;
+    setDocs((d) => {
+      const o = d[current];
+      if (!o?.future.length) return d;
+      return { ...d, [current]: { ...o, doc: o.future[0], past: [...o.past, o.doc], future: o.future.slice(1) } };
+    });
+  }, [current]);
+
+  const onTextChange = useCallback(
+    (text: string) => {
+      if (!current) return;
+      setDocs((d) => {
+        const o = d[current];
+        if (!o || serialize(o.doc) === text) return d;
+        return { ...d, [current]: { ...o, doc: parseText(text), past: [...o.past.slice(-199), o.doc], future: [] } };
+      });
+    },
+    [current],
+  );
+
+  // ---------- saving ----------
+  const saveAll = useCallback(async () => {
+    if (!root) return true;
+    const list = Object.values(docs).filter(dirty);
+    try {
+      const backups: string[] = [];
+      for (const d of list) {
+        const text = serialize(d.doc);
+        const b = await api.writeText(root, d.rel, text, d.encoding);
+        if (b) backups.push(b);
+        setDocs((all) => ({ ...all, [d.rel]: { ...all[d.rel], savedText: text } }));
+      }
+      if (list.length) setStatus(`Saved ${list.map((d) => d.rel).join(", ")}. Previous version kept in .openbor-editor/backups.`);
+      return true;
+    } catch (e) {
+      setStatus(`Save failed: ${e}`);
+      return false;
+    }
+  }, [root, docs]);
+
+  // ---------- play ----------
+  useEffect(() => {
+    if (!inTauri) return;
+    const un = listen<{ code: number | null }>("engine-exited", async (e) => {
+      setRunning(false);
+      if (!root) return;
+      try {
+        const t = await api.readText(joinPath(root, "Logs/OpenBorLog.txt"));
+        setLog(t.text);
+      } catch {
+        setLog(null);
+      }
+      setStatus(`Engine closed${e.payload.code != null ? ` (exit code ${e.payload.code})` : ""}.`);
+    });
+    return () => {
+      un.then((f) => f());
+    };
+  }, [root]);
+
+  const play = async () => {
+    if (!root) return;
+    if (!engine) {
+      setStatus("Set the engine path (OpenBOR.exe) first.");
+      return;
+    }
+    if (!(await saveAll())) return;
+    try {
+      await api.play(root, engine);
+      setRunning(true);
+      setStatus("Engine running. Close it to see the log here.");
+    } catch (e) {
+      setStatus(String(e));
+    }
+  };
+
+  const pickEngine = async () => {
+    const f = await openDialog({ title: "Pick OpenBOR.exe", filters: [{ name: "OpenBOR", extensions: ["exe", "*"] }] });
+    if (typeof f === "string") {
+      setEngine(f);
+      lsSet(LS_ENGINE, f);
+    }
+  };
+
+  // ---------- sprites ----------
+  const absFor = useCallback(
+    (p: string | undefined) => {
+      if (!root || !p || p.toLowerCase() === "none") return null;
+      const r = resolveRef(index, p);
+      return r.path ? joinPath(root, r.path) : null;
+    },
+    [root, index],
+  );
+
+  useEffect(() => {
+    let live = true;
+    const a = absFor(frame?.path);
+    if (a) loadSprite(a).then((s) => live && setSprite(s));
+    else setSprite(null);
+    const b = onionOn ? absFor(prevFrame?.path) : null;
+    if (b) loadSprite(b).then((s) => live && setOnionSprite(s));
+    else setOnionSprite(null);
+    return () => {
+      live = false;
+    };
+  }, [frame?.path, prevFrame?.path, onionOn, absFor]);
+
+  // Preview playback using each frame's delay (centiseconds) and the anim's loop.
+  useEffect(() => {
+    if (!playing || !anim || !frame) return;
+    const t = setTimeout(() => {
+      const n = anim.frames.length;
+      const loopOn = anim.loop?.[0] === "1";
+      const start = loopOn ? parseInt(anim.loop?.[1] ?? "0", 10) || 0 : 0;
+      const end = loopOn && anim.loop?.[2] ? Math.min(n, parseInt(anim.loop[2], 10)) : n;
+      let next = frameIdx + 1;
+      if (next >= end) next = loopOn ? start : 0;
+      setFrameIdx(next);
+    }, Math.max(16, frame.state.delay * 10));
+    return () => clearTimeout(t);
+  }, [playing, anim, frame, frameIdx]);
+
+  // ---------- keyboard ----------
+  const keyRef = useRef<(e: KeyboardEvent) => void>(() => {});
+  keyRef.current = (e: KeyboardEvent) => {
+    const inField = (e.target as HTMLElement)?.closest?.("input, select, textarea, .monaco-editor");
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+      e.preventDefault();
+      saveAll();
+      return;
+    }
+    if (e.key === "F5") {
+      e.preventDefault();
+      play();
+      return;
+    }
+    if (inField) return;
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+      e.preventDefault();
+      e.shiftKey ? redo() : undo();
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") {
+      e.preventDefault();
+      redo();
+    } else if (anim && (e.key === "ArrowRight" || e.key === ".")) {
+      setFrameIdx((i) => Math.min(anim.frames.length - 1, i + 1));
+    } else if (anim && (e.key === "ArrowLeft" || e.key === ",")) {
+      setFrameIdx((i) => Math.max(0, i - 1));
+    } else if (e.key === " ") {
+      e.preventDefault();
+      setPlaying((p) => !p);
+    } else if (e.key === "1") setTool("offset");
+    else if (e.key === "2") setTool("bbox");
+    else if (e.key === "3") setTool("attack");
+  };
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => keyRef.current(e);
+    window.addEventListener("keydown", h);
+    return () => window.removeEventListener("keydown", h);
+  }, []);
+
+  // ---------- render ----------
+  const entries = (models?.entries ?? []).filter((e) => e.name.toLowerCase().includes(filter.toLowerCase()));
+  const otherTxt = index.files.filter(
+    (f) => /\.txt$/i.test(f) && /^data\//i.test(f) && !/^data\/chars\//i.test(f) && f.toLowerCase().includes(filter.toLowerCase()),
+  );
+  const logLinks = (line: string) => {
+    const m = /(data\/[^\s,'"!]+\.txt)'?,?\s*(?:line\s+(\d+))?/i.exec(line);
+    if (!m) return null;
+    const r = resolveRef(index, m[1]);
+    return r.path ? { rel: r.path, line: m[2] ? parseInt(m[2], 10) : undefined } : null;
+  };
+
+  return (
+    <div className="app">
+      <header className="toolbar">
+        <strong className="brand">OpenBOR Editor</strong>
+        <button onClick={pickProject}>Open module…</button>
+        <button onClick={saveAll} disabled={!anyDirty} title="Ctrl+S">
+          Save{anyDirty ? " •" : ""}
+        </button>
+        <button onClick={undo} disabled={!od?.past.length} title="Ctrl+Z">
+          Undo
+        </button>
+        <button onClick={redo} disabled={!od?.future.length} title="Ctrl+Y">
+          Redo
+        </button>
+        <span className="spacer" />
+        <button className="engine" onClick={pickEngine} title={engine || "Pick OpenBOR.exe"}>
+          Engine: {engine ? engine.split(/[\\/]/).slice(-2).join("/") : "not set"}
+        </button>
+        <button className="play" onClick={play} disabled={!root || running} title="F5: saves, then runs the engine on this module">
+          {running ? "Running…" : "▶ Play"}
+        </button>
+      </header>
+
+      <div className="main">
+        <aside className="sidebar">
+          <input className="filter" placeholder="Filter…" value={filter} onChange={(e) => setFilter(e.target.value)} />
+          {root && (
+            <>
+              <h4>Entities ({models?.entries.length ?? 0})</h4>
+              <ul>
+                {entries.map((e) => {
+                  const r = resolveRef(index, e.path);
+                  return (
+                    <li
+                      key={e.line}
+                      className={`${r.path === current ? "sel" : ""} ${r.path ? "" : "missing"}`}
+                      title={r.path ? (r.caseMismatch ? `Case differs on disk: ${r.path}` : e.path) : `Missing file: ${e.path}`}
+                      onClick={() => r.path && openFile(r.path)}
+                    >
+                      <span className={`mode ${e.mode}`}>{e.mode}</span> {e.name}
+                      {r.caseMismatch && <span className="flag">case</span>}
+                      {r.path && docs[r.path] && dirty(docs[r.path]) && <span className="flag">•</span>}
+                    </li>
+                  );
+                })}
+              </ul>
+              <h4>Other files</h4>
+              <ul>
+                {otherTxt.map((f) => (
+                  <li key={f} className={f === current ? "sel" : ""} onClick={() => openFile(f)}>
+                    {f.replace(/^data\//i, "")}
+                    {docs[f] && dirty(docs[f]) && <span className="flag">•</span>}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </aside>
+
+        <section className="center">
+          {!od && (
+            <div className="empty">
+              {root ? "Pick an entity on the left." : <button onClick={pickProject}>Open a module folder</button>}
+            </div>
+          )}
+          {od && (
+            <>
+              <div className="doc-bar">
+                <span className="doc-title">
+                  {entity?.header.name ?? od.rel} {entity?.header.type && <small>{entity.header.type}</small>}
+                </span>
+                {entity && entity.anims.length > 0 && view === "visual" && (
+                  <select value={animIdx} onChange={(e) => (setAnimIdx(+e.target.value), setFrameIdx(0))}>
+                    {entity.anims.map((a, i) => (
+                      <option key={a.line} value={i}>
+                        {a.name} ({a.frames.length})
+                      </option>
+                    ))}
+                  </select>
+                )}
+                <span className="spacer" />
+                <div className="seg">
+                  <button className={view === "visual" ? "on" : ""} onClick={() => setView("visual")} disabled={!entity?.anims.length}>
+                    Visual
+                  </button>
+                  <button className={view === "text" ? "on" : ""} onClick={() => setView("text")}>
+                    Text
+                  </button>
+                </div>
+              </div>
+
+              {view === "text" || !entity?.anims.length ? (
+                <TextEditor path={od.rel} text={serialize(od.doc)} onChange={onTextChange} revealLine={reveal} />
+              ) : (
+                anim &&
+                frame && (
+                  <div className="anim-view">
+                    <div className="canvas-col">
+                      <div className="tools">
+                        <div className="seg">
+                          <button className={tool === "offset" ? "on" : ""} onClick={() => setTool("offset")} title="1">
+                            Anchor
+                          </button>
+                          <button className={`body ${tool === "bbox" ? "on" : ""}`} onClick={() => setTool("bbox")} title="2">
+                            Body box
+                          </button>
+                          <button className={`hit ${tool === "attack" ? "on" : ""}`} onClick={() => setTool("attack")} title="3">
+                            Attack box
+                          </button>
+                        </div>
+                        <label className="check">
+                          <input type="checkbox" checked={onionOn} onChange={(e) => setOnionOn(e.target.checked)} /> Onion skin
+                        </label>
+                        <span className="spacer" />
+                        <span className="hint">Zoom {zoom}x (scroll)</span>
+                      </div>
+                      <AnimCanvas
+                        state={frame.state}
+                        sprite={sprite}
+                        onion={onionOn && prevFrame ? { state: prevFrame.state, sprite: onionSprite } : null}
+                        tool={tool}
+                        zoom={zoom}
+                        boxesLocked={anim.advancedCollision}
+                        onCommit={(p, v) => setProp(p, v as FrameState[FrameProp])}
+                        onZoom={setZoom}
+                      />
+                      <div className="timeline">
+                        <button className="playbtn" onClick={() => setPlaying((p) => !p)} title="Space">
+                          {playing ? "❚❚" : "▶"}
+                        </button>
+                        <div className="frames">
+                          {anim.frames.map((f, i) => (
+                            <button
+                              key={f.line}
+                              className={`fr ${i === frameIdx ? "on" : ""} ${f.state.attack ? "has-hit" : ""}`}
+                              onClick={() => (setPlaying(false), setFrameIdx(i))}
+                              title={`${f.path}\ndelay ${f.state.delay}`}
+                            >
+                              <b>{i + 1}</b>
+                              <small>{f.state.delay}</small>
+                            </button>
+                          ))}
+                        </div>
+                        <span className="hint">
+                          loop {anim.loop ? anim.loop.join(" ") : "off"} · ← → frames
+                        </span>
+                      </div>
+                    </div>
+                    <Inspector anim={anim} frame={frame} frameIndex={frameIdx} onSet={setProp} />
+                  </div>
+                )
+              )}
+            </>
+          )}
+        </section>
+      </div>
+
+      {log !== null && (
+        <div className="log">
+          <div className="log-head">
+            <strong>Engine log</strong> <small>Logs/OpenBorLog.txt</small>
+            <span className="spacer" />
+            <button onClick={() => setLog(null)}>Close</button>
+          </div>
+          <pre>
+            {log.split(/\r?\n/).map((l, i) => {
+              const link = logLinks(l);
+              const bad = /error|not understood|invalid|fatal|can't|cannot|failed/i.test(l);
+              return (
+                <div key={i} className={`${bad ? "bad" : ""} ${link ? "link" : ""}`} onClick={() => link && openFile(link.rel, link.line)}>
+                  {l || " "}
+                </div>
+              );
+            })}
+          </pre>
+        </div>
+      )}
+
+      <footer className="status">
+        <span>{status}</span>
+        <span className="spacer" />
+        {od && <span>{od.rel} · {od.encoding}</span>}
+      </footer>
+    </div>
+  );
+}

@@ -1,7 +1,190 @@
-// Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
+//! Native side of OpenBOR Editor: file access, safe saving and launching the engine.
+//!
+//! The UI never writes files itself. Every save goes through `write_text`,
+//! which keeps the file's original encoding, copies the previous version into
+//! `<module>/.openbor-editor/backups/<timestamp>/` and replaces the file
+//! atomically.
+
+use serde::Serialize;
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use tauri::{AppHandle, Emitter};
+
+const EDITOR_DIR: &str = ".openbor-editor";
+const SKIP_DIRS: &[&str] = &[EDITOR_DIR, ".git", "node_modules"];
+
+fn err<E: std::fmt::Display>(e: E) -> String {
+    e.to_string()
+}
+
+/// The module root is the folder that contains `data/` (any letter case).
 #[tauri::command]
-fn greet(name: &str) -> String {
-    format!("Hello, {}! You've been greeted from Rust!", name)
+fn find_module_root(path: String) -> Result<String, String> {
+    let p = PathBuf::from(&path);
+    if p.file_name().map(|n| n.to_string_lossy().eq_ignore_ascii_case("data")) == Some(true) {
+        if let Some(parent) = p.parent() {
+            return Ok(parent.to_string_lossy().into_owned());
+        }
+    }
+    for entry in fs::read_dir(&p).map_err(err)? {
+        let entry = entry.map_err(err)?;
+        if entry.file_type().map_err(err)?.is_dir()
+            && entry.file_name().to_string_lossy().eq_ignore_ascii_case("data")
+        {
+            return Ok(path);
+        }
+    }
+    Err(format!("No data folder found in {path}. Pick the folder that contains data, or the data folder itself."))
+}
+
+fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) -> std::io::Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let path = entry.path();
+        if entry.file_type()?.is_dir() {
+            if !SKIP_DIRS.contains(&name.as_str()) {
+                walk(root, &path, out)?;
+            }
+        } else if let Ok(rel) = path.strip_prefix(root) {
+            out.push(rel.to_string_lossy().replace('\\', "/"));
+        }
+    }
+    Ok(())
+}
+
+/// Every file under the module root, as relative paths with forward slashes.
+#[tauri::command]
+fn list_files(root: String) -> Result<Vec<String>, String> {
+    let root = PathBuf::from(root);
+    let mut out = Vec::new();
+    walk(&root, &root, &mut out).map_err(err)?;
+    out.sort_by_key(|s| s.to_lowercase());
+    Ok(out)
+}
+
+#[derive(Serialize)]
+struct TextFile {
+    text: String,
+    /// "utf8", "utf8bom" or "latin1"; passed back to `write_text` so bytes round-trip.
+    encoding: String,
+}
+
+#[tauri::command]
+fn read_text(path: String) -> Result<TextFile, String> {
+    let bytes = fs::read(&path).map_err(|e| format!("{path}: {e}"))?;
+    if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
+        if let Ok(s) = std::str::from_utf8(&bytes[3..]) {
+            return Ok(TextFile { text: s.to_owned(), encoding: "utf8bom".into() });
+        }
+    }
+    match String::from_utf8(bytes) {
+        Ok(text) => Ok(TextFile { text, encoding: "utf8".into() }),
+        // Not UTF-8: map each byte to one char so saving gives the same bytes back.
+        Err(e) => Ok(TextFile {
+            text: e.into_bytes().iter().map(|&b| b as char).collect(),
+            encoding: "latin1".into(),
+        }),
+    }
+}
+
+fn encode(text: &str, encoding: &str) -> Result<Vec<u8>, String> {
+    match encoding {
+        "latin1" => text
+            .chars()
+            .map(|c| {
+                u8::try_from(c as u32)
+                    .map_err(|_| format!("The character '{c}' can't be saved in this file's encoding."))
+            })
+            .collect(),
+        "utf8bom" => {
+            let mut v = vec![0xEF, 0xBB, 0xBF];
+            v.extend_from_slice(text.as_bytes());
+            Ok(v)
+        }
+        _ => Ok(text.as_bytes().to_vec()),
+    }
+}
+
+fn timestamp() -> String {
+    chrono::Local::now().format("%Y-%m-%d_%H-%M-%S").to_string()
+}
+
+/// Save a file inside the module. Returns the backup path when a previous version existed.
+#[tauri::command]
+fn write_text(root: String, rel: String, text: String, encoding: String) -> Result<Option<String>, String> {
+    let root = PathBuf::from(root);
+    let target = root.join(&rel);
+    let bytes = encode(&text, &encoding)?;
+
+    let mut backup = None;
+    if target.exists() {
+        if fs::read(&target).map_err(err)? == bytes {
+            return Ok(None);
+        }
+        let dest = root.join(EDITOR_DIR).join("backups").join(timestamp()).join(&rel);
+        fs::create_dir_all(dest.parent().unwrap()).map_err(err)?;
+        fs::copy(&target, &dest).map_err(err)?;
+        backup = Some(dest.to_string_lossy().into_owned());
+    } else if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent).map_err(err)?;
+    }
+
+    let tmp = target.with_extension("openbor-editor-tmp");
+    {
+        let mut f = fs::File::create(&tmp).map_err(err)?;
+        f.write_all(&bytes).map_err(err)?;
+        f.sync_all().map_err(err)?;
+    }
+    fs::rename(&tmp, &target).map_err(err)?;
+    Ok(backup)
+}
+
+/// Raw bytes of a file (sprites), sent to the UI without JSON encoding.
+#[tauri::command]
+fn read_bytes(path: String) -> Result<tauri::ipc::Response, String> {
+    let bytes = fs::read(&path).map_err(|e| format!("{path}: {e}"))?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+/// Look for OpenBOR.exe next to the module and in its parent folders.
+#[tauri::command]
+fn guess_engine(root: String) -> Option<String> {
+    let names = ["OpenBOR.exe", "OpenBOR"];
+    let mut dir = Some(PathBuf::from(root));
+    while let Some(d) = dir {
+        for n in names {
+            let p = d.join(n);
+            if p.is_file() {
+                return Some(p.to_string_lossy().into_owned());
+            }
+        }
+        dir = d.parent().map(Path::to_path_buf);
+    }
+    None
+}
+
+#[derive(Clone, Serialize)]
+struct EngineExit {
+    code: Option<i32>,
+}
+
+/// Run the engine with the module root as its working folder, so it plays the
+/// unpacked data/ folder. The engine writes Logs/, Saves/ and ScreenShots/ there.
+#[tauri::command]
+fn play(app: AppHandle, root: String, engine: String) -> Result<u32, String> {
+    let mut child = Command::new(&engine)
+        .current_dir(&root)
+        .spawn()
+        .map_err(|e| format!("Couldn't start {engine}: {e}"))?;
+    let pid = child.id();
+    std::thread::spawn(move || {
+        let code = child.wait().ok().and_then(|s| s.code());
+        let _ = app.emit("engine-exited", EngineExit { code });
+    });
+    Ok(pid)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -9,7 +192,15 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![greet])
+        .invoke_handler(tauri::generate_handler![
+            find_module_root,
+            list_files,
+            read_text,
+            write_text,
+            read_bytes,
+            guess_engine,
+            play
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

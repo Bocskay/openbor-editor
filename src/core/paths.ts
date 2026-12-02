@@ -32,7 +32,9 @@ export function resolveRef(index: FileIndex, ref: string): Resolved {
   const norm = normalizeRef(ref);
   const hit = index.byLower.get(norm.toLowerCase());
   if (!hit) return { path: null, caseMismatch: false };
-  return { path: hit, caseMismatch: hit !== norm };
+  // The top folder is often "Data" while files say "data"; only flag differences below it.
+  const below = (p: string) => p.slice(p.indexOf("/") + 1);
+  return { path: hit, caseMismatch: below(hit) !== below(norm) };
 }
 
 export function joinPath(root: string, rel: string): string {
