@@ -10,6 +10,7 @@ import { loadSprite, clearSpriteCache, Sprite } from "./images";
 import { checkDoc, classifyFiles, kindOf, FileKind, Problem } from "./core/validate";
 import { AnimCanvas, Tool } from "./components/AnimCanvas";
 import { Inspector } from "./components/Inspector";
+import { ModelsTable } from "./components/ModelsTable";
 import { TextEditor } from "./components/TextEditor";
 import "./App.css";
 
@@ -81,6 +82,14 @@ export default function App() {
   const prevFrame = anim && frameIdx > 0 ? anim.frames[frameIdx - 1] : null;
   const dirty = (d: OpenDoc) => serialize(d.doc) !== d.savedText;
   const anyDirty = Object.values(docs).some(dirty);
+  const odKind = od ? kindOf(kinds, od.rel) : "other";
+  const hasVisual = !!entity?.anims.length || odKind === "models";
+  const modelsRel = useMemo(() => resolveRef(index, "data/models.txt").path, [index]);
+  // Keep the sidebar's entity list in step with edits to models.txt.
+  const modelsDocLive = modelsRel ? docs[modelsRel]?.doc : undefined;
+  useEffect(() => {
+    if (modelsDocLive) setModels(parseModels(modelsDocLive));
+  }, [modelsDocLive]);
 
   // Re-check the open file as it changes.
   useEffect(() => {
@@ -441,7 +450,14 @@ export default function App() {
           <input className="filter" placeholder="Filter…" value={filter} onChange={(e) => setFilter(e.target.value)} />
           {root && (
             <>
-              <h4>Entities ({models?.entries.length ?? 0})</h4>
+              <h4>
+                Entities ({models?.entries.length ?? 0})
+                {modelsRel && (
+                  <button className="link" onClick={() => (openFile(modelsRel), setView("visual"))} title="Edit models.txt as a table">
+                    Edit list
+                  </button>
+                )}
+              </h4>
               <ul>
                 {entries.map((e) => {
                   const r = resolveRef(index, e.path);
@@ -497,7 +513,7 @@ export default function App() {
                 )}
                 <span className="spacer" />
                 <div className="seg">
-                  <button className={view === "visual" ? "on" : ""} onClick={() => setView("visual")} disabled={!entity?.anims.length}>
+                  <button className={view === "visual" ? "on" : ""} onClick={() => setView("visual")} disabled={!hasVisual}>
                     Visual
                   </button>
                   <button className={view === "text" ? "on" : ""} onClick={() => setView("text")}>
@@ -506,7 +522,9 @@ export default function App() {
                 </div>
               </div>
 
-              {view === "text" || !entity?.anims.length ? (
+              {view === "visual" && odKind === "models" ? (
+                <ModelsTable doc={od.doc} index={index} onApply={applyDoc} onOpen={openFile} />
+              ) : view === "text" || !entity?.anims.length ? (
                 <TextEditor path={od.rel} text={serialize(od.doc)} onChange={onTextChange} revealLine={reveal} problems={problems[od.rel] ?? []} kind={kindOf(kinds, od.rel)} files={index.files} />
               ) : (
                 anim &&

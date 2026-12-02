@@ -189,3 +189,30 @@ describe("script blocks", () => {
     expect(ent.header.commands.map((c) => c.command)).toEqual(["spawn", "spawnscript", "at"]);
   });
 });
+
+import { updateEntry, moveEntry, removeEntry, addEntry, setSetting } from "./models";
+
+describe("models.txt edits", () => {
+  const src = "maxattacks 4\r\n# players\r\nload\tKen\tdata/chars/ken/ken.txt # main\r\nload\tRyu\tdata/chars/ryu/ryu.txt\r\nknow\tThug\tdata/chars/thug/thug.txt\r\n";
+  const doc = parseText(src);
+  const m = parseModels(doc);
+
+  it("updates one field and keeps the comment", () => {
+    const out = serialize(updateEntry(doc, m.entries[0], { mode: "know", name: "Kenny" }));
+    expect(out.split("\r\n")[2]).toBe("know\tKenny\tdata/chars/ken/ken.txt # main");
+  });
+  it("moves, removes and adds entries", () => {
+    expect(serialize(moveEntry(doc, m, 0, 1)).split("\r\n").slice(2, 4)).toEqual([
+      "load\tRyu\tdata/chars/ryu/ryu.txt",
+      "load\tKen\tdata/chars/ken/ken.txt # main",
+    ]);
+    expect(serialize(moveEntry(doc, m, 0, -1))).toBe(src);
+    expect(parseModels(removeEntry(doc, m.entries[1])).entries.map((e) => e.name)).toEqual(["Ken", "Thug"]);
+    const added = serialize(addEntry(doc, m, { mode: "load", name: "Chun", path: "data/chars/chun/chun.txt" }));
+    expect(added.split("\r\n")[4]).toBe("load\tChun\tdata/chars/chun/chun.txt");
+  });
+  it("sets settings in place or adds them", () => {
+    expect(serialize(setSetting(doc, m, "maxattacks", "6")).split("\r\n")[0]).toBe("maxattacks 6");
+    expect(serialize(setSetting(doc, m, "maxfreespecials", "10")).split("\r\n")[1]).toBe("maxfreespecials\t10");
+  });
+});
