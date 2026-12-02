@@ -400,10 +400,10 @@ export interface ZBounds {
 /** The `z` in effect for a stage in levels.txt (the last `z` before its `file` line). */
 export function zBoundsFor(levelsDoc: TextDoc, stageRel: string): ZBounds | null {
   let z: ZBounds | null = null;
-  const want = stageRel.toLowerCase().replace(/\/g, "/");
+  const want = stageRel.toLowerCase().replace(/\\/g, "/");
   for (const c of scanCommands(levelsDoc)) {
     if (c.command === "z") z = { min: num(c.args[0]), max: num(c.args[1]), bgheight: num(c.args[2]) };
-    if (c.command === "file" && (c.args[0] ?? "").toLowerCase().replace(/\/g, "/") === want) return z;
+    if (c.command === "file" && (c.args[0] ?? "").toLowerCase().replace(/\\/g, "/") === want) return z;
   }
   return null;
 }
