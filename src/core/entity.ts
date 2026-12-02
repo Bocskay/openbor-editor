@@ -7,6 +7,7 @@
  * each `anim`; `delay` carries over from the previous animation.
  */
 import { TextDoc, tokenize, commandOf, replaceLine, insertLine, rewriteArgs } from "./text";
+import { scanCommands } from "./scan";
 
 export interface Box {
   x: number;
@@ -101,22 +102,8 @@ export function parseEntity(doc: TextDoc): Entity {
   let delay = 0;
   let state: FrameState = { offset: { x: 0, y: 0 }, delay: 0, bbox: null, attack: null };
   let pending: Partial<Record<FrameProp, number>> = {};
-  let inScript = false;
 
-  doc.lines.forEach((line, i) => {
-    const lt = tokenize(line.text);
-    if (!lt.tokens.length) return;
-    const cmd = lt.tokens[0].value.toLowerCase();
-    if (inScript) {
-      if (cmd.startsWith("@end_script")) inScript = false;
-      return;
-    }
-    if (cmd.startsWith("@script")) {
-      inScript = true;
-      return;
-    }
-    const args = lt.tokens.slice(1).map((t) => t.value);
-
+  scanCommands(doc).forEach(({ line: i, command: cmd, args }) => {
     if (cmd === "anim") {
       if (anim) anim.end = i;
       anim = { name: args[0] ?? "", line: i, end: doc.lines.length, frames: [], loop: null, advancedCollision: false };

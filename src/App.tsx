@@ -7,6 +7,7 @@ import { parseEntity, setFrameProp, FrameProp, FrameState } from "./core/entity"
 import { parseModels, ModelsFile } from "./core/models";
 import { FileIndex, buildIndex, resolveRef, joinPath } from "./core/paths";
 import { loadSprite, clearSpriteCache, Sprite } from "./images";
+import { checkDoc, classifyFiles, kindOf, FileKind, Problem } from "./core/validate";
 import { AnimCanvas, Tool } from "./components/AnimCanvas";
 import { Inspector } from "./components/Inspector";
 import { TextEditor } from "./components/TextEditor";
@@ -60,6 +61,9 @@ export default function App() {
   const [reveal, setReveal] = useState<{ line: number; nonce: number } | null>(null);
   const [sprite, setSprite] = useState<Sprite | null>(null);
   const [onionSprite, setOnionSprite] = useState<Sprite | null>(null);
+  const [kinds, setKinds] = useState<Map<string, FileKind>>(new Map());
+  const [problems, setProblems] = useState<Record<string, Problem[]>>({});
+  const [showProblems, setShowProblems] = useState(false);
 
   const od = current ? docs[current] : null;
   const entity = useMemo(() => (od ? parseEntity(od.doc) : null), [od?.doc]);
@@ -68,6 +72,21 @@ export default function App() {
   const prevFrame = anim && frameIdx > 0 ? anim.frames[frameIdx - 1] : null;
   const dirty = (d: OpenDoc) => serialize(d.doc) !== d.savedText;
   const anyDirty = Object.values(docs).some(dirty);
+
+  // Re-check the open file as it changes.
+  useEffect(() => {
+    if (!od) return;
+    const ps = checkDoc(kindOf(kinds, od.rel), od.rel, od.doc, index);
+    setProblems((all) => {
+      const before = all[od.rel] ?? [];
+      if (JSON.stringify(before) === JSON.stringify(ps)) return all;
+      const next = { ...all };
+      if (ps.length) next[od.rel] = ps;
+      else delete next[od.rel];
+      return next;
+    });
+  }, [od?.doc, od?.rel, kinds, index]);
+  const allProblems = Object.values(problems).flat();
 
   // ---------- project ----------
   const openProject = useCallback(async (picked: string) => {
@@ -82,11 +101,23 @@ export default function App() {
       setCurrent(null);
       setLog(null);
       lsSet(LS_LAST, r);
-      const m = resolveRef(idx, "data/models.txt").path;
-      if (m) {
-        const t = await api.readText(joinPath(r, m));
-        setModels(parseModels(parseText(t.text)));
-      } else setModels(null);
+      const readDoc = async (rel: string | null) => (rel ? parseText((await api.readText(joinPath(r, rel))).text) : null);
+      const modelsDoc = await readDoc(resolveRef(idx, "data/models.txt").path);
+      const levelsDoc = await readDoc(resolveRef(idx, "data/levels.txt").path);
+      setModels(modelsDoc ? parseModels(modelsDoc) : null);
+      const k = classifyFiles(idx, modelsDoc, levelsDoc);
+      setKinds(k);
+      setStatus(`Checking ${k.size} files…`);
+      const found: Record<string, Problem[]> = {};
+      for (const [rel, kind] of k) {
+        try {
+          const ps = checkDoc(kind, rel, (await readDoc(rel))!, idx);
+          if (ps.length) found[rel] = ps;
+        } catch {
+          /* unreadable file: reported when opened */
+        }
+      }
+      setProblems(found);
       if (!lsGet(LS_ENGINE)) {
         const g = await api.guessEngine(r);
         if (g) {
@@ -94,7 +125,9 @@ export default function App() {
           lsSet(LS_ENGINE, g);
         }
       }
-      setStatus(`Opened ${r} (${files.length} files)`);
+      const n = Object.values(found).flat().length;
+      setStatus(`Opened ${r} (${files.length} files). ${n ? `${n} problem${n > 1 ? "s" : ""} found.` : "No problems found."}`);
+      if (n) setShowProblems(true);
     } catch (e) {
       setStatus(String(e));
     }
@@ -234,7 +267,12 @@ export default function App() {
     try {
       await api.play(root, engine);
       setRunning(true);
-      setStatus("Engine running. Close it to see the log here.");
+      const unknown = allProblems.filter((p) => p.code === "unknown-command").length;
+      setStatus(
+        unknown
+          ? `Engine running. Note: ${unknown} line${unknown > 1 ? "s use" : " uses"} commands OpenBOR 4.0 doesn't recognise (see Problems). If the game misbehaves, try a 3.x engine via the Engine button.`
+          : "Engine running. Close it to see the log here.",
+      );
     } catch (e) {
       setStatus(String(e));
     }
@@ -354,6 +392,14 @@ export default function App() {
         <button className="engine" onClick={pickEngine} title={engine || "Pick OpenBOR.exe"}>
           Engine: {engine ? engine.split(/[\\/]/).slice(-2).join("/") : "not set"}
         </button>
+        <button
+          className={`problems-btn ${allProblems.some((p) => p.severity === "error") ? "has-errors" : allProblems.length ? "has-warnings" : ""}`}
+          onClick={() => setShowProblems((s) => !s)}
+          disabled={!root}
+          title="Compatibility and missing-file checks"
+        >
+          ⚠ {allProblems.length} problem{allProblems.length === 1 ? "" : "s"}
+        </button>
         <button className="play" onClick={play} disabled={!root || running} title="F5: saves, then runs the engine on this module">
           {running ? "Running…" : "▶ Play"}
         </button>
@@ -372,12 +418,14 @@ export default function App() {
                     <li
                       key={e.line}
                       className={`${r.path === current ? "sel" : ""} ${r.path ? "" : "missing"}`}
-                      title={r.path ? (r.caseMismatch ? `Case differs on disk: ${r.path}` : e.path) : `Missing file: ${e.path}`}
+                      title={r.path ? e.path : `Missing file: ${e.path}`}
                       onClick={() => r.path && openFile(r.path)}
                     >
                       <span className={`mode ${e.mode}`}>{e.mode}</span> {e.name}
-                      {r.caseMismatch && <span className="flag">case</span>}
                       {r.path && docs[r.path] && dirty(docs[r.path]) && <span className="flag">•</span>}
+                      {r.path && problems[r.path] && (
+                        <span className={`flag ${problems[r.path].some((p) => p.severity === "error") ? "err" : "warn"}`}>⚠{problems[r.path].length}</span>
+                      )}
                     </li>
                   );
                 })}
@@ -428,7 +476,7 @@ export default function App() {
               </div>
 
               {view === "text" || !entity?.anims.length ? (
-                <TextEditor path={od.rel} text={serialize(od.doc)} onChange={onTextChange} revealLine={reveal} />
+                <TextEditor path={od.rel} text={serialize(od.doc)} onChange={onTextChange} revealLine={reveal} problems={problems[od.rel] ?? []} />
               ) : (
                 anim &&
                 frame && (
@@ -492,6 +540,25 @@ export default function App() {
           )}
         </section>
       </div>
+
+      {showProblems && root && (
+        <div className="log problems">
+          <div className="log-head">
+            <strong>Problems</strong>
+            <small>Commands OpenBOR 4.0 doesn't recognise, and missing files. Click one to open it.</small>
+            <span className="spacer" />
+            <button onClick={() => setShowProblems(false)}>Close</button>
+          </div>
+          <pre>
+            {allProblems.length === 0 && <div className="ok">No problems found.</div>}
+            {allProblems.map((p, i) => (
+              <div key={i} className={`link ${p.severity === "error" ? "bad" : "warn"}`} onClick={() => openFile(p.file, p.line + 1)}>
+                {p.severity === "error" ? "✖" : "⚠"} {p.file}:{p.line + 1} {p.message}
+              </div>
+            ))}
+          </pre>
+        </div>
+      )}
 
       {log !== null && (
         <div className="log">

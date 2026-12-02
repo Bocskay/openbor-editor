@@ -145,3 +145,47 @@ describe("models.txt", () => {
     expect(m.settings[0]).toMatchObject({ command: "maxattacks", args: ["5"] });
   });
 });
+
+import { checkDoc, classifyFiles } from "./validate";
+import { buildIndex } from "./paths";
+
+function moduleFiles(root: string): string[] {
+  const out: string[] = [];
+  const rec = (d: string) => {
+    for (const n of readdirSync(d)) {
+      const p = join(d, n);
+      if (statSync(p).isDirectory()) rec(p);
+      else out.push(p.slice(root.length + 1).split("\\").join("/"));
+    }
+  };
+  rec(root);
+  return out;
+}
+
+describe("project checks on the default template", () => {
+  const root = join(SAMPLES, "openbor_template_default", "openbor_template_default");
+  const run = () => {
+    const index = buildIndex(moduleFiles(root));
+    const read = (rel: string | undefined) => (rel ? parseText(readFileSync(join(root, rel), "latin1")) : null);
+    const kinds = classifyFiles(index, read(index.byLower.get("data/models.txt")), read(index.byLower.get("data/levels.txt")));
+    const problems = [...kinds].flatMap(([rel, kind]) => checkDoc(kind, rel, read(rel)!, index));
+    return { kinds, problems };
+  };
+
+  it.skipIf(!existsSync(root))("classifies files and flags the 3.x counterframe command", () => {
+    const { kinds, problems } = run();
+    expect([...kinds.values()].filter((k) => k === "entity").length).toBeGreaterThan(20);
+    expect([...kinds.values()]).toContain("level");
+    const unknown = problems.filter((p) => p.code === "unknown-command");
+    expect(unknown.map((p) => p.file.toLowerCase())).toContain("data/chars/f04/f04.txt");
+    expect(unknown.every((p) => /counterframe/i.test(p.message))).toBe(true);
+  });
+});
+
+describe("script blocks", () => {
+  it("skips inline level scripts that start after a command", () => {
+    const d = parseText("spawn Bob\nspawnscript @script\nvoid main() {\n}\n@end_script\nat 100\n");
+    const ent = parseEntity(d);
+    expect(ent.header.commands.map((c) => c.command)).toEqual(["spawn", "spawnscript", "at"]);
+  });
+});

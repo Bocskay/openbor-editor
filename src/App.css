@@ -373,3 +373,27 @@ small {
   background: var(--panel);
   border-top: 1px solid var(--line);
 }
+
+.problems-btn.has-errors {
+  color: #fca5a5;
+  border-color: #7f1d1d;
+}
+.problems-btn.has-warnings {
+  color: #fcd34d;
+  border-color: #78350f;
+}
+.flag.err {
+  color: #f87171;
+}
+.flag.warn {
+  color: #fbbf24;
+}
+.log .warn {
+  color: #fcd34d;
+}
+.log .ok {
+  color: #86efac;
+}
+.log-head small {
+  margin-left: 6px;
+}

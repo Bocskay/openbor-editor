@@ -2,6 +2,7 @@
 import { useEffect, useRef } from "react";
 import * as monaco from "monaco-editor/editor/editor.api";
 import EditorWorker from "monaco-editor/editor/editor.worker?worker";
+import type { Problem } from "../core/validate";
 
 (self as unknown as { MonacoEnvironment: monaco.Environment }).MonacoEnvironment = {
   getWorker: () => new EditorWorker(),
@@ -57,9 +58,10 @@ interface Props {
   text: string;
   onChange: (text: string) => void;
   revealLine?: { line: number; nonce: number } | null;
+  problems?: Problem[];
 }
 
-export function TextEditor({ path, text, onChange, revealLine }: Props) {
+export function TextEditor({ path, text, onChange, revealLine, problems = [] }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const ed = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
   const changeRef = useRef(onChange);
@@ -104,6 +106,24 @@ export function TextEditor({ path, text, onChange, revealLine }: Props) {
     ed.current.setPosition({ lineNumber: revealLine.line, column: 1 });
     ed.current.focus();
   }, [revealLine]);
+
+  // Squiggles for compatibility and missing-file problems.
+  useEffect(() => {
+    const model = ed.current?.getModel();
+    if (!model) return;
+    monaco.editor.setModelMarkers(
+      model,
+      "openbor-check",
+      problems.map((p) => ({
+        severity: p.severity === "error" ? monaco.MarkerSeverity.Error : monaco.MarkerSeverity.Warning,
+        message: p.message,
+        startLineNumber: p.line + 1,
+        endLineNumber: p.line + 1,
+        startColumn: p.startCol + 1,
+        endColumn: p.endCol + 1,
+      })),
+    );
+  }, [problems, path]);
 
   return <div className="text-editor" ref={host} />;
 }
