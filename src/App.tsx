@@ -12,7 +12,9 @@ import { AnimCanvas, Tool } from "./components/AnimCanvas";
 import { Inspector } from "./components/Inspector";
 import { ModelsTable } from "./components/ModelsTable";
 import { TextEditor } from "./components/TextEditor";
-import { NameDialog, ImagePicker, NewEntityDialog, NewEntityResult, NewStageDialog, NewStageResult } from "./components/Dialogs";
+import { NameDialog, ImagePicker, NewEntityDialog, NewEntityResult, NewStageDialog, NewStageResult, NewScriptDialog, NewScriptResult, ScriptTarget } from "./components/Dialogs";
+import { hooksFor, scriptStub, libraryStub, findHook, setEntityHook, setLevelHook, hookLines, parseScriptErrors } from "./core/script";
+import { scanCommands } from "./core/scan";
 import { LevelOrderView } from "./components/LevelOrderView";
 import { parseLevelOrder, addStage, zAt, newStageText, LevelSet } from "./core/levelOrder";
 import { newEntityText } from "./core/newEntity";
@@ -91,7 +93,11 @@ export default function App() {
   const [dialog, setDialog] = useState<React.ReactNode>(null);
   const [levelsDoc, setLevelsDoc] = useState<TextDoc | null>(null);
   const [videoDoc, setVideoDoc] = useState<TextDoc | null>(null);
+  /** Script file (module-relative, lower case) -> the hooks that run it. */
+  const [scriptUses, setScriptUses] = useState<Record<string, { hook: string; by: string; where: "entity" | "level" }[]>>({});
 
+  const indexRef = useRef(index);
+  indexRef.current = index;
   const od = current ? docs[current] : null;
   const entity = useMemo(() => (od ? parseEntity(od.doc) : null), [od?.doc]);
   const anim = entity?.anims[animIdx] ?? null;
@@ -117,9 +123,11 @@ export default function App() {
   // Re-check the open file as it changes.
   useEffect(() => {
     if (!od) return;
-    const ps = checkDoc(kindOf(kinds, od.rel), od.rel, od.doc, index);
+    const checked = checkDoc(kindOf(kinds, od.rel), od.rel, od.doc, index);
     setProblems((all) => {
       const before = all[od.rel] ?? [];
+      // Engine-reported script errors stay until the next run.
+      const ps = [...checked, ...before.filter((p) => p.code === "script-error")];
       if (JSON.stringify(before) === JSON.stringify(ps)) return all;
       const next = { ...all };
       if (ps.length) next[od.rel] = ps;
@@ -152,15 +160,25 @@ export default function App() {
       setKinds(k);
       setStatus(`Checking ${k.size} files…`);
       const found: Record<string, Problem[]> = {};
+      const uses: Record<string, { hook: string; by: string; where: "entity" | "level" }[]> = {};
       for (const [rel, kind] of k) {
         try {
-          const ps = checkDoc(kind, rel, (await readDoc(rel))!, idx);
+          const d = (await readDoc(rel))!;
+          const ps = checkDoc(kind, rel, d, idx);
           if (ps.length) found[rel] = ps;
+          if (kind === "entity" || kind === "level") {
+            const cmds = kind === "entity" ? parseEntity(d).header.commands : scanCommands(d);
+            for (const u of hookLines(cmds)) {
+              const sr = resolveRef(idx, u.path).path?.toLowerCase();
+              if (sr) (uses[sr] ??= []).push({ hook: u.hook, by: rel, where: kind });
+            }
+          }
         } catch {
           /* unreadable file: reported when opened */
         }
       }
       setProblems(found);
+      setScriptUses(uses);
       if (!lsGet(LS_ENGINE)) {
         const g = await api.guessEngine(r);
         if (g) {
@@ -290,6 +308,22 @@ export default function App() {
       try {
         const t = await api.readText(joinPath(root, "Logs/OpenBorLog.txt"));
         setLog(t.text);
+        // Script compile errors become problems on the script, so they show as squiggles.
+        const errs = parseScriptErrors(t.text);
+        setProblems((all) => {
+          const next: Record<string, Problem[]> = {};
+          for (const [f, ps] of Object.entries(all)) {
+            const keep = ps.filter((p) => p.code !== "script-error");
+            if (keep.length) next[f] = keep;
+          }
+          for (const e of errs) {
+            const rel = resolveRef(indexRef.current, e.file).path;
+            if (!rel) continue;
+            (next[rel] ??= []).push({ file: rel, line: e.line - 1, startCol: 0, endCol: 200, severity: e.severity, code: "script-error", message: `Engine: ${e.message}` } as Problem);
+          }
+          return next;
+        });
+        if (errs.length) setShowProblems(true);
       } catch {
         setLog(null);
       }
@@ -573,6 +607,75 @@ export default function App() {
       />,
     );
 
+  // ---------- scripts ----------
+  const loadOpenDoc = async (rel: string): Promise<OpenDoc> => {
+    if (docs[rel]) return docs[rel];
+    const t = await api.readText(joinPath(root!, rel));
+    return { rel, doc: parseText(t.text), encoding: t.encoding, savedText: t.text, past: [], future: [] };
+  };
+  const scriptFiles = index.files.filter((f) => /^data\/.+\.(c|h)$/i.test(f));
+  const stageFiles = index.files.filter((f) => kinds.get(f) === "level");
+  const entityFiles = (models?.entries ?? [])
+    .map((e) => [e.name, resolveRef(index, e.path).path] as [string, string | null])
+    .filter((e): e is [string, string] => !!e[1]);
+
+  /** Create a script from a hook's starter code and/or hook it up to an entity or stage (all unsaved). */
+  const createScript = async (r: NewScriptResult) => {
+    if (!root) return;
+    try {
+      const ref = "data/" + r.path.slice(5);
+      const add: Record<string, OpenDoc> = {};
+      if (r.create) {
+        const where = r.target === "level" ? "level" : r.target === "global" ? "global" : "entity";
+        const hook = r.hook ? findHook(where, r.hook) : undefined;
+        const text = hook ? scriptStub(hook) : libraryStub(r.path.replace(/^.*\//, ""));
+        add[r.path] = { rel: r.path, doc: parseText(text), encoding: "utf8", savedText: "", past: [], future: [] };
+      }
+      if (r.owner && r.hook) {
+        const o = await loadOpenDoc(r.owner);
+        const ndoc = r.target === "entity" ? setEntityHook(o.doc, parseEntity(o.doc), r.hook, ref) : setLevelHook(o.doc, r.hook, ref);
+        add[r.owner] = { ...o, doc: ndoc, past: [...o.past.slice(-199), o.doc], future: [] };
+        setScriptUses((u) => ({ ...u, [r.path.toLowerCase()]: [...(u[r.path.toLowerCase()] ?? []), { hook: r.hook!, by: r.owner!, where: r.target as "entity" | "level" }] }));
+      }
+      setDocs((d) => ({ ...d, ...add }));
+      if (r.create) setIndex((ix) => buildIndex([...ix.files, r.path]));
+      setCurrent(r.path);
+      setView("text");
+      const who = r.owner ? ` and set it as ${r.hook} of ${r.owner.replace(/^.*\//, "")}` : "";
+      setStatus(`${r.create ? "Created" : "Linked"} ${r.path}${who}. Save to write the files.`);
+    } catch (e) {
+      setStatus(`Couldn't create the script: ${e}`);
+    }
+  };
+
+  const newScript = (initial?: { target: ScriptTarget; owner?: string }) =>
+    setDialog(
+      <NewScriptDialog
+        files={index.files}
+        entities={entityFiles}
+        stages={stageFiles}
+        hooks={{ entity: hooksFor("entity"), level: hooksFor("level"), global: hooksFor("global") }}
+        initial={initial}
+        onOk={createScript}
+        onClose={closeDialog}
+      />,
+    );
+
+  /** Hook lines of the open entity or stage, for the Scripts menu. */
+  const ownHooks = od && (odKind === "entity" || odKind === "level") ? hookLines(odKind === "entity" ? (entity?.header.commands ?? []) : scanCommands(od.doc)) : [];
+  const curUses = od ? (scriptUses[od.rel.toLowerCase()] ?? []) : [];
+  const hookVars = useMemo(
+    () => [...new Set(curUses.flatMap((u) => findHook(u.where, u.hook)?.vars ?? []).concat(od && /^data\/scripts\/[^/]+\.c$/i.test(od.rel) ? (findHook("global", od.rel.replace(/^.*\//, "").toLowerCase())?.vars ?? []) : []))],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [JSON.stringify(curUses), od?.rel],
+  );
+  /** Open a path written in a file (data/..., or an #include), relative to the module. */
+  const openRef = (ref: string) => {
+    const r = resolveRef(index, ref).path;
+    if (r) openFile(r);
+    else setStatus(`${ref} isn't in this module.`);
+  };
+
   const renameAnimation = () =>
     entity &&
     anim &&
@@ -678,7 +781,7 @@ export default function App() {
     (f) => /\.txt$/i.test(f) && /^data\//i.test(f) && !/^data\/chars\//i.test(f) && f.toLowerCase().includes(filter.toLowerCase()),
   );
   const logLinks = (line: string) => {
-    const m = /(data\/[^\s,'"!]+\.txt)'?,?\s*(?:line\s+(\d+))?/i.exec(line);
+    const m = /(data\/[^\s,'"!]+\.(?:txt|c|h))'?,?\s*(?:line\s+(\d+))?/i.exec(line);
     if (!m) return null;
     const r = resolveRef(index, m[1]);
     return r.path ? { rel: r.path, line: m[2] ? parseInt(m[2], 10) : undefined } : null;
@@ -778,6 +881,33 @@ export default function App() {
                   </li>
                 ))}
               </ul>
+              <h4>
+                Scripts ({scriptFiles.length})
+                <button className="link" onClick={() => newScript()} title="New script for an entity, a stage or the whole game">
+                  + New
+                </button>
+              </h4>
+              <ul>
+                {scriptFiles
+                  .filter((f) => f.toLowerCase().includes(filter.toLowerCase()))
+                  .map((f) => {
+                    const uses = scriptUses[f.toLowerCase()] ?? [];
+                    const global = /^data\/scripts\/[^/]+\.c$/i.test(f) && findHook("global", f.replace(/^.*\//, "").toLowerCase());
+                    return (
+                      <li
+                        key={f}
+                        className={`${f === current ? "sel" : ""} ${problems[f] ? "has-problem" : ""}`}
+                        onClick={() => openFile(f)}
+                        title={uses.length ? uses.map((u) => `${u.hook} of ${u.by.replace(/^.*\//, "")}`).join("\n") : global ? `Run by the engine: ${global.doc}` : "Not used by any entity or stage (may be #included)"}
+                      >
+                        {f.replace(/^data\/scripts\//i, "").replace(/^data\//i, "")}
+                        {docs[f] && dirty(docs[f]) && <span className="flag">•</span>}
+                        {problems[f] && <span className="flag err">⚠{problems[f].length}</span>}
+                        {!uses.length && !global && <span className="muted"> ·</span>}
+                      </li>
+                    );
+                  })}
+              </ul>
             </>
           )}
         </aside>
@@ -820,6 +950,40 @@ export default function App() {
                       </>
                     )}
                   </div>
+                )}
+                {(odKind === "entity" || odKind === "level") && (
+                  <select
+                    className="scripts-menu"
+                    value=""
+                    title="Scripts this file runs"
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      if (v === "__new") newScript({ target: odKind === "level" ? "level" : "entity", owner: od.rel });
+                      else if (v) openRef(v);
+                    }}
+                  >
+                    <option value="">Scripts ({ownHooks.length})</option>
+                    {ownHooks.map((h) => (
+                      <option key={h.line} value={h.path}>
+                        {h.hook}: {h.path.replace(/^.*\//, "")}
+                      </option>
+                    ))}
+                    <option value="__new">+ Add a script…</option>
+                  </select>
+                )}
+                {curUses.length > 0 && (
+                  <span
+                    className="muted small ellipsis"
+                    title={curUses.map((u) => `${u.hook} of ${u.by}`).join("\n") + (hookVars.length ? `\n\ngetlocalvar: ${hookVars.join(", ")}` : "")}
+                  >
+                    Run as{" "}
+                    {[...new Set(curUses.map((u) => u.hook))]
+                      .map((h) => {
+                        const by = curUses.filter((u) => u.hook === h).map((u) => u.by.replace(/^.*\//, "").replace(/\.txt$/i, ""));
+                        return `${h} of ${by.length > 2 ? `${by.length} ${curUses.find((u) => u.hook === h)!.where === "level" ? "stages" : "entities"}` : by.join(" and ")}`;
+                      })
+                      .join(", ")}
+                  </span>
                 )}
                 <span className="spacer" />
                 <div className="seg">
@@ -870,7 +1034,7 @@ export default function App() {
                   </button>
                 </div>
               ) : view === "text" || !entity?.anims.length ? (
-                <TextEditor path={od.rel} text={serialize(od.doc)} onChange={onTextChange} revealLine={reveal} problems={problems[od.rel] ?? []} kind={kindOf(kinds, od.rel)} files={index.files} />
+                <TextEditor path={od.rel} text={serialize(od.doc)} onChange={onTextChange} revealLine={reveal} problems={problems[od.rel] ?? []} kind={kindOf(kinds, od.rel)} files={index.files} hookVars={hookVars} onOpenRef={openRef} />
               ) : (
                 anim &&
                 frame && (

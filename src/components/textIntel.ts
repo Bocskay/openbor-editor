@@ -16,6 +16,8 @@ export interface ModelContext {
   kind: FileKind;
   /** Module files as relative paths. */
   files: string[];
+  /** Script files: the getlocalvar names the hooks running it provide. */
+  hookVars?: string[];
 }
 
 /** Per-model context, keyed by model URI. */
@@ -63,6 +65,8 @@ const PATH_COMMANDS: Record<string, RegExp> = {
   scene: /\.txt$/i,
   select: /\.txt$/i,
 };
+// Script hooks (animationscript, onspawnscript, levelscript...) take a .c path.
+for (const c of [...schema.lists.model, ...schema.lists.level]) if (/script$/.test(c) && c !== "@script") PATH_COMMANDS[c] = /\.c$/i;
 
 function docMarkdown(cmd: string, d: CommandDoc | undefined): monaco.IMarkdownString[] {
   if (!d) return [{ value: `**${cmd}**` }];

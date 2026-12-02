@@ -437,3 +437,172 @@ export function NewStageDialog({
     </Modal>
   );
 }
+
+export type ScriptTarget = "entity" | "level" | "global" | "library";
+
+export interface NewScriptResult {
+  target: ScriptTarget;
+  /** Entity or stage file (module-relative) that gets the hook line. */
+  owner: string | null;
+  hook: string | null;
+  /** Module-relative path of the script, e.g. Data/scripts/x.c */
+  path: string;
+  /** False when linking an existing script instead of creating one. */
+  create: boolean;
+}
+
+export function NewScriptDialog({
+  files,
+  entities,
+  stages,
+  hooks,
+  initial,
+  onOk,
+  onClose,
+}: {
+  files: string[];
+  /** [name, module-relative file] */
+  entities: [string, string][];
+  stages: string[];
+  hooks: Record<"entity" | "level" | "global", { name: string; doc: string; vars: string[] }[]>;
+  initial?: { target: ScriptTarget; owner?: string };
+  onOk: (r: NewScriptResult) => void;
+  onClose: () => void;
+}) {
+  const [target, setTarget] = useState<ScriptTarget>(initial?.target ?? "entity");
+  const [owner, setOwner] = useState(initial?.owner ?? (initial?.target === "level" ? stages[0] : entities[0]?.[1]) ?? "");
+  const hookList = target === "library" ? [] : hooks[target];
+  const [hook, setHook] = useState(hookList[0]?.name ?? "");
+  const [name, setName] = useState("");
+  const [nameTouched, setNameTouched] = useState(false);
+  // Keep the module's own spelling of the folder (e.g. Data/scripts).
+  const scriptsDir =
+    /^(data\/scripts)\//i.exec(files.find((f) => /^data\/scripts\//i.test(f)) ?? "")?.[1] ??
+    (/^(data)\//i.exec(files.find((f) => /^data\//i.test(f)) ?? "")?.[1] ?? "data") + "/scripts";
+  const ownerName = target === "entity" ? (entities.find((e) => e[1] === owner)?.[0] ?? "") : target === "level" ? owner.replace(/^.*\//, "").replace(/\.txt$/i, "") : "";
+  const short = hook.replace(/script$/, "").replace(/^on/, "") || "script";
+  const suggested = target === "global" ? hook : target === "library" ? "library.h" : `${ownerName.toLowerCase()}_${short}.c`;
+  const fileName = nameTouched ? name : suggested;
+  const path = target === "global" ? `${scriptsDir}/${hook}` : `${scriptsDir}/${fileName}`;
+  const existing = files.find((f) => f.toLowerCase() === path.toLowerCase());
+  const h = hookList.find((x) => x.name === hook);
+  const globalsTaken = new Set(files.filter((f) => /^data\/scripts\/[^/]+\.c$/i.test(f)).map((f) => f.replace(/^.*\//, "").toLowerCase()));
+  const problem = !fileName
+    ? "Give the file a name."
+    : !/^[\w.-]+\.(c|h)$/i.test(fileName)
+      ? "Use a name like boss_spawn.c (letters, digits, - and _), ending in .c or .h."
+      : (target === "entity" || target === "level") && !owner
+        ? "Pick what this script belongs to."
+        : target === "library" && existing
+          ? `${existing} already exists.`
+          : target === "global" && existing
+            ? `${existing} already exists; open it from the Scripts list.`
+            : null;
+
+  const switchTarget = (t: ScriptTarget) => {
+    setTarget(t);
+    setNameTouched(false);
+    const list = t === "library" ? [] : hooks[t];
+    const free = t === "global" ? list.find((x) => !globalsTaken.has(x.name)) : list[0];
+    setHook(free?.name ?? "");
+    if (t === "entity") setOwner(entities[0]?.[1] ?? "");
+    if (t === "level") setOwner(stages[0] ?? "");
+  };
+
+  return (
+    <Modal title="New script" onClose={onClose}>
+      <div className="form">
+        <label>
+          Runs for
+          <select value={target} onChange={(e) => switchTarget(e.target.value as ScriptTarget)}>
+            <option value="entity">a character, enemy or item</option>
+            <option value="level">a stage</option>
+            <option value="global">the whole game</option>
+            <option value="library">nothing yet (shared functions)</option>
+          </select>
+        </label>
+        {target === "entity" && (
+          <label>
+            Entity
+            <select value={owner} onChange={(e) => setOwner(e.target.value)}>
+              {entities.map(([n, f]) => (
+                <option key={f} value={f}>
+                  {n}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {target === "level" && (
+          <label>
+            Stage
+            <select value={owner} onChange={(e) => setOwner(e.target.value)}>
+              {stages.map((f) => (
+                <option key={f} value={f}>
+                  {f.replace(/^data\/levels\//i, "")}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {target !== "library" && (
+          <label>
+            When
+            <select value={hook} onChange={(e) => (setHook(e.target.value), setNameTouched(false))}>
+              {hookList.map((x) => (
+                <option key={x.name} value={x.name} disabled={target === "global" && globalsTaken.has(x.name)}>
+                  {x.name}
+                  {target === "global" && globalsTaken.has(x.name) ? " (exists)" : ""}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {target !== "global" && (
+          <label>
+            File
+            <input
+              value={fileName}
+              spellCheck={false}
+              onChange={(e) => (setName(e.target.value.trim()), setNameTouched(true))}
+            />
+          </label>
+        )}
+      </div>
+      {h && (
+        <div className="modal-note">
+          {h.doc}
+          {h.vars.length > 0 && (
+            <>
+              {" "}
+              The engine passes <code>{h.vars.join(", ")}</code> (read them with getlocalvar).
+            </>
+          )}
+        </div>
+      )}
+      <div className="modal-note">
+        {target === "global"
+          ? `Creates ${path}. The engine finds it by its name; nothing else to set up.`
+          : target === "library"
+            ? `Creates ${path}. Use it from other scripts with #import "${"data/" + path.slice(5)}".`
+            : existing
+              ? `${existing} exists: it will be linked as ${hook}, not changed.`
+              : `Creates ${path} and adds "${hook}" to ${ownerName}. Nothing is written until you save.`}
+      </div>
+      {problem && <div className="modal-note bad">{problem}</div>}
+      <div className="modal-buttons">
+        <button onClick={onClose}>Cancel</button>
+        <button
+          className="primary"
+          disabled={!!problem}
+          onClick={() => {
+            onOk({ target, owner: target === "entity" || target === "level" ? owner : null, hook: target === "library" ? null : hook, path: existing ?? path, create: !existing });
+            onClose();
+          }}
+        >
+          {existing && target !== "library" && target !== "global" ? "Link" : "Create"}
+        </button>
+      </div>
+    </Modal>
+  );
+}

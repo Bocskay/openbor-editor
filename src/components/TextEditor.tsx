@@ -6,6 +6,7 @@ import "monaco-editor/features/register.all";
 import EditorWorker from "monaco-editor/editor/editor.worker?worker";
 import type { Problem, FileKind } from "../core/validate";
 import { contexts, registerIntel } from "./textIntel";
+import { registerScriptLanguage } from "./scriptIntel";
 
 (self as unknown as { MonacoEnvironment: monaco.Environment }).MonacoEnvironment = {
   getWorker: () => new EditorWorker(),
@@ -51,6 +52,8 @@ function registerLanguage() {
       { token: "keyword.box", foreground: "f87171" },
       { token: "keyword.script", foreground: "c084fc", fontStyle: "bold" },
       { token: "type", foreground: "93c5fd" },
+      { token: "keyword.directive", foreground: "c084fc" },
+      { token: "function", foreground: "fde68a" },
     ],
     colors: {},
   });
@@ -64,11 +67,28 @@ interface Props {
   problems?: Problem[];
   kind?: FileKind;
   files?: string[];
+  /** Script files: getlocalvar names provided by the hooks that run it. */
+  hookVars?: string[];
+  /** Ctrl+click on a path (data/..., or an #include) asks to open it. */
+  onOpenRef?: (ref: string) => void;
 }
 
 const NO_FILES: string[] = [];
 
-export function TextEditor({ path, text, onChange, revealLine, problems = [], kind = "other", files = NO_FILES }: Props) {
+const isScript = (p: string) => /\.(c|h)$/i.test(p);
+
+/** The path under a column: a quoted #include path, or a data/... word. */
+function refAt(line: string, col: number): string | null {
+  for (const m of line.matchAll(/"([^"]+)"|(data[\\/][^\s"'#]+)/gi)) {
+    const s = m.index! + 1;
+    if (col >= s && col <= s + m[0].length) return m[1] ?? m[2];
+  }
+  return null;
+}
+
+export function TextEditor({ path, text, onChange, revealLine, problems = [], kind = "other", files = NO_FILES, hookVars, onOpenRef }: Props) {
+  const openRef = useRef(onOpenRef);
+  openRef.current = onOpenRef;
   const host = useRef<HTMLDivElement>(null);
   const ed = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
   const changeRef = useRef(onChange);
@@ -78,15 +98,17 @@ export function TextEditor({ path, text, onChange, revealLine, problems = [], ki
   useEffect(() => {
     registerLanguage();
     registerIntel();
+    registerScriptLanguage();
     const e = monaco.editor.create(host.current!, {
       value: text,
-      language: "openbor",
+      language: isScript(path) ? "openborscript" : "openbor",
       theme: "openbor-dark",
       automaticLayout: true,
       minimap: { enabled: false },
       fontSize: 13,
       renderWhitespace: "boundary",
       insertSpaces: false,
+      tabSize: 4,
       // Our tokenizer marks arguments as strings; suggest there too.
       quickSuggestions: { other: true, strings: true, comments: false },
       wordBasedSuggestions: "off",
@@ -94,6 +116,16 @@ export function TextEditor({ path, text, onChange, revealLine, problems = [], ki
     if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__obEditor = e;
     e.onDidChangeModelContent(() => {
       if (!applying.current) changeRef.current(e.getValue());
+    });
+    // Ctrl+click a path to open that file.
+    e.onMouseDown((ev) => {
+      if (!(ev.event.ctrlKey || ev.event.metaKey) || !ev.target.position) return;
+      const p = ev.target.position;
+      const ref = refAt(e.getModel()!.getLineContent(p.lineNumber), p.column);
+      if (ref && openRef.current) {
+        ev.event.preventDefault();
+        openRef.current(ref);
+      }
     });
     ed.current = e;
     const key = e.getModel()!.uri.toString();
@@ -106,8 +138,8 @@ export function TextEditor({ path, text, onChange, revealLine, problems = [], ki
 
   useEffect(() => {
     const model = ed.current?.getModel();
-    if (model) contexts.set(model.uri.toString(), { kind, files });
-  }, [kind, files, path]);
+    if (model) contexts.set(model.uri.toString(), { kind, files, hookVars });
+  }, [kind, files, path, hookVars]);
 
   useEffect(() => {
     const e = ed.current;

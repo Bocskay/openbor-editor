@@ -4,6 +4,7 @@
  *
  * The command lists come from the engine source (see scripts/extract-commands.mjs).
  */
+import { findIncludes } from "./script";
 import schema from "./schema/engine-commands.json";
 import { TextDoc } from "./text";
 import { scanCommands } from "./scan";
@@ -19,7 +20,7 @@ export interface Problem {
   endCol: number;
   severity: Severity;
   message: string;
-  code: "unknown-command" | "missing-file";
+  code: "unknown-command" | "missing-file" | "script-error";
 }
 
 export type FileKind = "entity" | "models" | "levelorder" | "level" | "other";
@@ -40,6 +41,14 @@ const FILE_ARG = /^data[\\/].+\.[a-z0-9]{2,4}$/i;
 
 export function checkDoc(kind: FileKind, rel: string, doc: TextDoc, index: FileIndex): Problem[] {
   const out: Problem[] = [];
+  if (/\.(c|h)$/i.test(rel)) {
+    // Scripts: only check that #include / #import targets exist.
+    for (const inc of findIncludes(doc.lines.map((l) => l.text).join("\n"))) {
+      if (!resolveRef(index, inc.path).path)
+        out.push({ file: rel, line: inc.line, startCol: inc.start, endCol: inc.end, severity: "error", code: "missing-file", message: `File not found: ${inc.path}` });
+    }
+    return out;
+  }
   const known = LISTS[kind];
   for (const c of scanCommands(doc)) {
     const t0 = c.tokens[0];
