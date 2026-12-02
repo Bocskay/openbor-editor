@@ -12,7 +12,9 @@ import { AnimCanvas, Tool } from "./components/AnimCanvas";
 import { Inspector } from "./components/Inspector";
 import { ModelsTable } from "./components/ModelsTable";
 import { TextEditor } from "./components/TextEditor";
-import { NameDialog, ImagePicker, NewEntityDialog, NewEntityResult } from "./components/Dialogs";
+import { NameDialog, ImagePicker, NewEntityDialog, NewEntityResult, NewStageDialog, NewStageResult } from "./components/Dialogs";
+import { LevelOrderView } from "./components/LevelOrderView";
+import { parseLevelOrder, addStage, zAt, newStageText, LevelSet } from "./core/levelOrder";
 import { newEntityText } from "./core/newEntity";
 import { LevelView, EntityPreview } from "./components/LevelView";
 import { zBoundsFor, screenSize, parseLevel } from "./core/level";
@@ -98,10 +100,16 @@ export default function App() {
   const dirty = (d: OpenDoc) => serialize(d.doc) !== d.savedText;
   const anyDirty = Object.values(docs).some(dirty);
   const odKind = od ? kindOf(kinds, od.rel) : "other";
-  const hasVisual = !!entity?.anims.length || odKind === "models" || odKind === "entity" || odKind === "level";
+  const hasVisual = !!entity?.anims.length || odKind === "models" || odKind === "entity" || odKind === "level" || odKind === "levelorder";
   const modelsRel = useMemo(() => resolveRef(index, "data/models.txt").path, [index]);
   // Keep the sidebar's entity list in step with edits to models.txt.
   const modelsDocLive = modelsRel ? docs[modelsRel]?.doc : undefined;
+  const levelsRel = useMemo(() => resolveRef(index, "data/levels.txt").path, [index]);
+  // Stage z bands follow unsaved edits to levels.txt too.
+  const levelsDocLive = levelsRel ? docs[levelsRel]?.doc : undefined;
+  useEffect(() => {
+    if (levelsDocLive) setLevelsDoc(levelsDocLive);
+  }, [levelsDocLive]);
   useEffect(() => {
     if (modelsDocLive) setModels(parseModels(modelsDocLive));
   }, [modelsDocLive]);
@@ -498,6 +506,62 @@ export default function App() {
     }
   };
 
+  /** Create a stage file from a panel image and add it to a game mode in levels.txt (both unsaved). */
+  const createStage = async (set: LevelSet, r: NewStageResult) => {
+    if (!root || !levelsRel) return;
+    try {
+      const rel = `data/levels/${r.name.toLowerCase()}.txt`;
+      const ref = (p: string) => (p ? "data/" + p.slice(5) : undefined);
+      const text = newStageText({ panel: ref(r.panel)!, background: ref(r.background), music: ref(r.music), repeat: r.repeat });
+      const lo = docs[levelsRel] ?? (await (async () => {
+        const t = await api.readText(joinPath(root, levelsRel));
+        return { rel: levelsRel, doc: parseText(t.text), encoding: t.encoding, savedText: t.text, past: [], future: [] } as OpenDoc;
+      })());
+      // Re-find the set in the current text by its line.
+      const cur = parseLevelOrder(lo.doc).sets.find((s) => s.line === set.line) ?? set;
+      const ldoc = addStage(lo.doc, cur, rel, [r.zmin, r.zmax, zAt(cur, cur.steps.length - 1)?.[2] ?? 160]);
+      setDocs((d) => ({
+        ...d,
+        [levelsRel]: { ...lo, doc: ldoc, past: [...lo.past.slice(-199), lo.doc], future: [] },
+        [rel]: { rel, doc: parseText(text), encoding: "utf8", savedText: "", past: [], future: [] },
+      }));
+      setIndex((ix) => buildIndex([...ix.files, rel]));
+      setKinds((k) => new Map(k).set(rel, "level"));
+      setCurrent(rel);
+      setView("visual");
+      setStatus(`Created stage ${r.name} (${rel}) and added it to ${cur.name}. Save to write both files.`);
+    } catch (e) {
+      setStatus(`Couldn't create the stage: ${e}`);
+    }
+  };
+
+  const newStage = (set: LevelSet) => {
+    const last = zAt(set, set.steps.length - 1);
+    setDialog(
+      <NewStageDialog
+        files={index.files}
+        setName={set.name}
+        zDefault={last ? [last[0], last[1]] : [Math.round(screen.h * 0.67), screen.h - 4]}
+        absFor={absOf}
+        onOk={(r) => createStage(set, r)}
+        onClose={closeDialog}
+      />,
+    );
+  };
+
+  const readDocRel = useCallback(
+    async (rel: string) => {
+      if (docs[rel]) return docs[rel].doc;
+      if (!root) return null;
+      try {
+        return parseText((await api.readText(joinPath(root, rel))).text);
+      } catch {
+        return null;
+      }
+    },
+    [docs, root],
+  );
+
   const newEntity = () =>
     setDialog(
       <NewEntityDialog
@@ -768,7 +832,19 @@ export default function App() {
                 </div>
               </div>
 
-              {view === "visual" && odKind === "level" ? (
+              {view === "visual" && odKind === "levelorder" ? (
+                <LevelOrderView
+                  doc={od.doc}
+                  onApply={applyDoc}
+                  files={index.files}
+                  screen={screen}
+                  resolve={(p) => resolveRef(index, p).path}
+                  absFor={levelAbs}
+                  readDoc={readDocRel}
+                  openFile={(rel) => (openFile(rel), setView("visual"))}
+                  onNewStage={newStage}
+                />
+              ) : view === "visual" && odKind === "level" ? (
                 <LevelView
                   key={od.rel}
                   doc={od.doc}

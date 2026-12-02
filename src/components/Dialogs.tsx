@@ -307,3 +307,133 @@ export function NewEntityDialog({
     </Modal>
   );
 }
+
+export interface NewStageResult {
+  name: string;
+  /** Index paths (as in the file list). */
+  panel: string;
+  background: string;
+  music: string;
+  repeat: number;
+  zmin: number;
+  zmax: number;
+}
+
+/** Create a stage from a panel image and add it to a game mode. */
+export function NewStageDialog({
+  files,
+  setName,
+  zDefault,
+  absFor,
+  onOk,
+  onClose,
+}: {
+  files: string[];
+  setName: string;
+  zDefault: [number, number];
+  absFor: (rel: string) => string;
+  onOk: (r: NewStageResult) => void;
+  onClose: () => void;
+}) {
+  const [name, setName_] = useState("");
+  const [panel, setPanel] = useState("");
+  const [background, setBackground] = useState("");
+  const [music, setMusic] = useState("");
+  const [repeat, setRepeat] = useState(3);
+  const [zmin, setZmin] = useState(zDefault[0]);
+  const [zmax, setZmax] = useState(zDefault[1]);
+  const [picking, setPicking] = useState<"panel" | "background" | null>(null);
+  const file = `data/levels/${name.toLowerCase()}.txt`;
+  const exists = files.some((f) => f.toLowerCase() === file.toLowerCase());
+  const musicFiles = files.filter((f) => /^data\/music\/.+\.(bor|ogg)$/i.test(f));
+  const problem = !name
+    ? "Give it a name."
+    : /[^\w-]/.test(name)
+      ? "Use letters, digits, - and _ only."
+      : exists
+        ? `${file} already exists.`
+        : !panel
+          ? "Pick the stage image (panel). The engine needs at least one panel."
+          : zmin >= zmax
+            ? "The walk area's top must be above its bottom."
+            : null;
+  const short = (p: string) => (p ? p.slice(p.lastIndexOf("/") + 1) : "none");
+
+  return (
+    <Modal title={`New stage in ${setName}`} onClose={onClose}>
+      <div className="form">
+        <label>
+          Name
+          <input autoFocus value={name} onChange={(e) => setName_(e.target.value.trim())} spellCheck={false} />
+        </label>
+        <label title="The scrolling stage picture. It repeats in the panel order.">
+          Stage image
+          <span className="pick-row">
+            <button onClick={() => setPicking("panel")}>{panel ? "Change…" : "Pick…"}</button>
+            <span className="muted ellipsis">{short(panel)}</span>
+          </span>
+        </label>
+        <label title="Optional sky or far scenery behind the panel; scrolls slower.">
+          Background
+          <span className="pick-row">
+            <button onClick={() => setPicking("background")}>{background ? "Change…" : "Pick…"}</button>
+            <span className="muted ellipsis">{short(background)}</span>
+            {background && <button onClick={() => setBackground("")}>✕</button>}
+          </span>
+        </label>
+        <label title="How many times the panel repeats: sets the stage length.">
+          Length
+          <span className="pick-row">
+            <input type="number" min={1} max={40} value={repeat} onChange={(e) => setRepeat(Math.max(1, +e.target.value || 1))} style={{ width: 60 }} />
+            <span className="muted">panels</span>
+          </span>
+        </label>
+        <label title="Top and bottom of the area players can walk in (z), set in levels.txt.">
+          Walk area
+          <span className="pick-row">
+            <input type="number" value={zmin} onChange={(e) => setZmin(+e.target.value)} style={{ width: 60 }} />
+            <span className="muted">to</span>
+            <input type="number" value={zmax} onChange={(e) => setZmax(+e.target.value)} style={{ width: 60 }} />
+          </span>
+        </label>
+        <label>
+          Music
+          <select value={music} onChange={(e) => setMusic(e.target.value)}>
+            <option value="">none</option>
+            {musicFiles.map((f) => (
+              <option key={f} value={f}>
+                {short(f)}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <div className="modal-note">Creates {file} and adds it to the end of {setName}. Nothing is written until you save.</div>
+      {problem && name && <div className="modal-note bad">{problem}</div>}
+      <div className="modal-buttons">
+        <button onClick={onClose}>Cancel</button>
+        <button
+          className="primary"
+          disabled={!!problem}
+          onClick={() => {
+            onOk({ name, panel, background, music, repeat, zmin, zmax });
+            onClose();
+          }}
+        >
+          Create
+        </button>
+      </div>
+      {picking && (
+        <ImagePicker
+          files={files}
+          startDir={(picking === "panel" ? panel : background || panel).replace(/\/[^/]*$/, "") || "data/bgs"}
+          multi={false}
+          absFor={absFor}
+          title={picking === "panel" ? "Stage image (panel)" : "Background"}
+          onPick={([p]) => (picking === "panel" ? setPanel(p) : setBackground(p))}
+          onClose={() => setPicking(null)}
+        />
+      )}
+    </Modal>
+  );
+}

@@ -55,11 +55,6 @@ function appendBlock(doc: TextDoc, block: string[]): TextDoc {
   const endsWithNewline = doc.lines.length > 1 && last.text === "" && last.eol === "";
   const contentLast = endsWithNewline ? doc.lines[doc.lines.length - 2] : last;
   const out = contentLast && contentLast.text.trim() !== "" ? ["", ...block] : block;
-  if (endsWithNewline) {
-    let d = replaceLine(doc, doc.lines.length - 1, out[0]);
-    for (const t of out.slice(1)) d = insertLine(d, d.lines.length, t);
-    return insertLine(d, d.lines.length, "");
-  }
   let d = doc;
   for (const t of out) d = insertLine(d, d.lines.length, t);
   return d;

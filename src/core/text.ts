@@ -62,8 +62,10 @@ export function replaceLine(doc: TextDoc, index: number, text: string): TextDoc 
 /** Insert a line before `index`. Inserting at the very end keeps the final line's (missing) terminator last. */
 export function insertLine(doc: TextDoc, index: number, text: string): TextDoc {
   const lines = doc.lines.slice();
+  const last = lines[lines.length - 1];
+  // Appending to a file that ends with a newline: go before the empty last line so the file keeps ending with one.
+  if (index >= lines.length && lines.length > 1 && last.text === "" && last.eol === "") index = lines.length - 1;
   if (index >= lines.length) {
-    const last = lines[lines.length - 1];
     lines[lines.length - 1] = { text: last.text, eol: doc.eol };
     lines.push({ text, eol: "" });
   } else {

@@ -228,6 +228,20 @@ export function LevelView({ doc, onApply, absFor, zBounds, screen, entityNames, 
       });
     }
 
+    // Past the last panel the screen can't scroll (engine: width = panels x panel width).
+    if (stageW > 0 && levelW > stageW) {
+      g.fillStyle = "rgba(0,0,0,0.6)";
+      g.fillRect(X(stageW), Y(0), (levelW - stageW) * zoom, stageH * zoom);
+      g.strokeStyle = "#ef4444";
+      g.beginPath();
+      g.moveTo(X(stageW), Y(0));
+      g.lineTo(X(stageW), Y(stageH));
+      g.stroke();
+      g.fillStyle = "#fca5a5";
+      g.font = "11px sans-serif";
+      g.fillText("stage end", X(stageW) + 4, Y(stageH) - 5);
+    }
+
     // Walkable band
     if (zBounds) {
       g.fillStyle = "rgba(0,0,0,0.35)";
@@ -558,7 +572,7 @@ export function LevelView({ doc, onApply, absFor, zBounds, screen, entityNames, 
         <div className="camera-bar">
           <label title="Scroll position the screen has reached. New spawns appear in this screen and trigger at this point.">
             Screen at
-            <input type="range" min={0} max={Math.max(0, levelW - screen.w)} value={cam} onChange={(e) => setCam(+e.target.value)} />
+            <input type="range" min={0} max={Math.max(0, (stageW || levelW) - screen.w)} value={cam} onChange={(e) => setCam(+e.target.value)} />
           </label>
           <NumField label="" value={cam} onCommit={(v) => setCam(Math.max(0, v))} width={60} />
           <button onClick={() => setViewX(Math.min(maxView, Math.max(0, cam + screen.w / 2 - size.w / zoom / 2)))}>Show</button>

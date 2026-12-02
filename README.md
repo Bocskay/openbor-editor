@@ -71,6 +71,19 @@ The **Engine** menu lists every OpenBOR.exe found next to the module and under
 - Every save first copies the old file to
   `<module>/.openbor-editor/backups/<date_time>/`, then replaces the file in one step.
 - The file's encoding (UTF-8, UTF-8 with BOM, or legacy 8-bit) is kept.
+10. **Stages.** Open a file in `data/levels` to get the stage view. Tools:
+    **Select** (V) moves and reshapes things, **Wall** (W), **Hole** (H) and
+    **Basemap** (B) draw a shape (drag its corner squares to slant it),
+    **Spawn** (S) drops the entity picked in the panel. Spawns show their idle
+    sprite; the **Screen at** slider shows what the camera sees, and a spawn's
+    `at` is where the screen must reach for it to appear. The panel on the right
+    edits health, alias, map, item, boss and more, and the stage panel manages
+    layers, panel order, waits and groups. Ctrl+wheel zooms, wheel pans.
+11. **Game modes.** Open `data/levels.txt` to see each set as a list of stages
+    and scenes. **+ New stage** makes a stage file from a panel image and adds it
+    with its walkable band; ↑ ↓ reorder (a stage keeps its `z` line), ✕ removes.
+    The **HUD** tab lets you drag life bars, icons and the timer on a
+    screen-sized preview.
 
 ## Layout
 
@@ -79,6 +92,8 @@ The **Engine** menu lists every OpenBOR.exe found next to the module and under
 | `src/core/text.ts` | Lossless line model and tokenizer |
 | `src/core/entity.ts` | Entity/animation model and frame edits (`setFrameProp`) |
 | `src/core/models.ts` | `models.txt` reader |
+| `src/core/level.ts` | Stage model: layers, walls, holes, basemaps, spawn entries |
+| `src/core/levelOrder.ts` | `levels.txt` sets and HUD positions |
 | `src/core/paths.ts` | Case-insensitive path lookup inside a module |
 | `src/components/` | Canvas, inspector, Monaco text view |
 | `src-tauri/src/lib.rs` | File access, safe save, engine launch |
@@ -86,7 +101,8 @@ The **Engine** menu lists every OpenBOR.exe found next to the module and under
 ## Not done yet
 
 - Newer `collision.index` / `attack.*` property style: shown, but edit those boxes in Text view.
-- Frame-number commands (`loop` start/end, `jumpframe`, `throwframe`, `counterrange`...)
-  are not renumbered when frames are added, moved or deleted. `move`/`movea`/`movez`
-  don't travel with a moved frame either. Check those in Text view.
-- Level editor, script IDE, pak tools, palettes (later phases of the plan).
+- `move`/`movea`/`movez` don't travel with a moved frame. (Frame-number commands
+  such as `jumpframe` and `loop` start/end are renumbered automatically.)
+- Stages: less common spawn-entry commands (per-player spawns, entry scripts)
+  and `branch` steps in `levels.txt` are edited in Text view.
+- Script IDE, pak tools, palettes (later phases of the plan).
