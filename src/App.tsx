@@ -507,7 +507,7 @@ export default function App() {
               </div>
 
               {view === "text" || !entity?.anims.length ? (
-                <TextEditor path={od.rel} text={serialize(od.doc)} onChange={onTextChange} revealLine={reveal} problems={problems[od.rel] ?? []} />
+                <TextEditor path={od.rel} text={serialize(od.doc)} onChange={onTextChange} revealLine={reveal} problems={problems[od.rel] ?? []} kind={kindOf(kinds, od.rel)} files={index.files} />
               ) : (
                 anim &&
                 frame && (

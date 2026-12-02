@@ -1,8 +1,11 @@
 /** Raw text view (Monaco). Text is the source of truth; visual edits show up here and vice versa. */
 import { useEffect, useRef } from "react";
 import * as monaco from "monaco-editor/editor/editor.api";
+// editor.api is the bare editor; this adds its features (autocomplete, hover, find, folding...).
+import "monaco-editor/features/register.all";
 import EditorWorker from "monaco-editor/editor/editor.worker?worker";
-import type { Problem } from "../core/validate";
+import type { Problem, FileKind } from "../core/validate";
+import { contexts, registerIntel } from "./textIntel";
 
 (self as unknown as { MonacoEnvironment: monaco.Environment }).MonacoEnvironment = {
   getWorker: () => new EditorWorker(),
@@ -59,9 +62,13 @@ interface Props {
   onChange: (text: string) => void;
   revealLine?: { line: number; nonce: number } | null;
   problems?: Problem[];
+  kind?: FileKind;
+  files?: string[];
 }
 
-export function TextEditor({ path, text, onChange, revealLine, problems = [] }: Props) {
+const NO_FILES: string[] = [];
+
+export function TextEditor({ path, text, onChange, revealLine, problems = [], kind = "other", files = NO_FILES }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const ed = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
   const changeRef = useRef(onChange);
@@ -70,6 +77,7 @@ export function TextEditor({ path, text, onChange, revealLine, problems = [] }: 
 
   useEffect(() => {
     registerLanguage();
+    registerIntel();
     const e = monaco.editor.create(host.current!, {
       value: text,
       language: "openbor",
@@ -79,14 +87,27 @@ export function TextEditor({ path, text, onChange, revealLine, problems = [] }: 
       fontSize: 13,
       renderWhitespace: "boundary",
       insertSpaces: false,
+      // Our tokenizer marks arguments as strings; suggest there too.
+      quickSuggestions: { other: true, strings: true, comments: false },
+      wordBasedSuggestions: "off",
     });
+    if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__obEditor = e;
     e.onDidChangeModelContent(() => {
       if (!applying.current) changeRef.current(e.getValue());
     });
     ed.current = e;
-    return () => e.dispose();
+    const key = e.getModel()!.uri.toString();
+    return () => {
+      contexts.delete(key);
+      e.dispose();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [path]);
+
+  useEffect(() => {
+    const model = ed.current?.getModel();
+    if (model) contexts.set(model.uri.toString(), { kind, files });
+  }, [kind, files, path]);
 
   useEffect(() => {
     const e = ed.current;
