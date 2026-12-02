@@ -12,6 +12,9 @@ import { AnimCanvas, Tool } from "./components/AnimCanvas";
 import { Inspector } from "./components/Inspector";
 import { ModelsTable } from "./components/ModelsTable";
 import { TextEditor } from "./components/TextEditor";
+import { NameDialog, ImagePicker } from "./components/Dialogs";
+import { ANIM_NAMES } from "./core/schema/docs";
+import * as ops from "./core/animOps";
 import "./App.css";
 
 interface OpenDoc {
@@ -74,6 +77,7 @@ export default function App() {
   const [problems, setProblems] = useState<Record<string, Problem[]>>({});
   const [showProblems, setShowProblems] = useState(false);
   const [engines, setEngines] = useState<string[]>([]);
+  const [dialog, setDialog] = useState<React.ReactNode>(null);
 
   const od = current ? docs[current] : null;
   const entity = useMemo(() => (od ? parseEntity(od.doc) : null), [od?.doc]);
@@ -83,7 +87,7 @@ export default function App() {
   const dirty = (d: OpenDoc) => serialize(d.doc) !== d.savedText;
   const anyDirty = Object.values(docs).some(dirty);
   const odKind = od ? kindOf(kinds, od.rel) : "other";
-  const hasVisual = !!entity?.anims.length || odKind === "models";
+  const hasVisual = !!entity?.anims.length || odKind === "models" || odKind === "entity";
   const modelsRel = useMemo(() => resolveRef(index, "data/models.txt").path, [index]);
   // Keep the sidebar's entity list in step with edits to models.txt.
   const modelsDocLive = modelsRel ? docs[modelsRel]?.doc : undefined;
@@ -347,10 +351,137 @@ export default function App() {
     return () => clearTimeout(t);
   }, [playing, anim, frame, frameIdx]);
 
+  // ---------- animation and frame structure ----------
+  const closeDialog = useCallback(() => setDialog(null), []);
+  /** Image path as written in entity files (index paths may start "Data/"). */
+  const asRef = (rel: string) => {
+    // Match how the current frame spells its folder when the new image sits beside it.
+    const cur = frame?.path ?? "";
+    const curDir = cur.slice(0, cur.replace(/\\/g, "/").lastIndexOf("/") + 1);
+    const dir = rel.slice(0, rel.lastIndexOf("/") + 1);
+    const curRel = frame ? resolveRef(index, frame.path).path : null;
+    if (curRel && curRel.slice(0, curRel.lastIndexOf("/") + 1).toLowerCase() === dir.toLowerCase()) return curDir + rel.slice(dir.length);
+    return "data/" + rel.slice(5);
+  };
+  const frameDir = () => {
+    const r = frame ? resolveRef(index, frame.path).path : null;
+    if (r) return r.slice(0, r.lastIndexOf("/"));
+    const self = current ?? "";
+    return self.slice(0, self.lastIndexOf("/"));
+  };
+  const absOf = (rel: string) => (root ? joinPath(root, rel) : rel);
+  const animNames = entity?.anims.map((a) => a.name) ?? [];
+
+  const pickImages = (title: string, multi: boolean, then: (paths: string[]) => void) =>
+    setDialog(
+      <ImagePicker
+        files={index.files}
+        startDir={frameDir()}
+        multi={multi}
+        absFor={absOf}
+        title={title}
+        onPick={(ps) => then(ps.map(asRef))}
+        onClose={closeDialog}
+      />,
+    );
+
+  const addAnimation = () => {
+    if (!od || !entity) return;
+    const create = (name: string, path: string, state: FrameState) => {
+      applyDoc(ops.addAnim(od.doc, entity, { name, path, state, loop: /^(idle|walk|run|backwalk|up|down)$/.test(name) }));
+      setAnimIdx(entity.anims.length);
+      setFrameIdx(0);
+      setView("visual");
+      setStatus(`Added animation ${name}. Add its frames with "+ Frames".`);
+    };
+    setDialog(
+      <NameDialog
+        title="New animation"
+        suggestions={ANIM_NAMES}
+        taken={animNames}
+        okLabel={frame ? "Add" : "Next: pick image"}
+        onClose={closeDialog}
+        onOk={(name) => {
+          // Start from the current frame so the anchor and body box are already right.
+          if (frame) return create(name, frame.path, { ...frame.state, attack: null });
+          setTimeout(() =>
+            pickImages(`First frame of ${name}`, false, async ([p]) => {
+              const s = await loadSprite(absOf(resolveRef(index, p).path ?? p));
+              // Anchor at the bottom centre of the image, where the feet usually are.
+              const offset = s ? { x: Math.round(s.width / 2), y: s.height - 2 } : { x: 0, y: 0 };
+              create(name, p, { offset, delay: 10, bbox: null, attack: null });
+            }),
+          );
+        }}
+      />,
+    );
+  };
+
+  const renameAnimation = () =>
+    entity &&
+    anim &&
+    od &&
+    setDialog(
+      <NameDialog
+        title={`Rename ${anim.name}`}
+        initial={anim.name}
+        suggestions={ANIM_NAMES}
+        taken={animNames}
+        okLabel="Rename"
+        onClose={closeDialog}
+        onOk={(name) => applyDoc(ops.renameAnim(od.doc, entity, animIdx, name))}
+      />,
+    );
+
+  const duplicateAnimation = () =>
+    entity &&
+    anim &&
+    od &&
+    setDialog(
+      <NameDialog
+        title={`Copy ${anim.name} as`}
+        suggestions={ANIM_NAMES}
+        taken={animNames}
+        okLabel="Copy"
+        onClose={closeDialog}
+        onOk={(name) => {
+          applyDoc(ops.duplicateAnim(od.doc, entity, animIdx, name));
+          setAnimIdx(entity.anims.length);
+          setFrameIdx(0);
+        }}
+      />,
+    );
+
+  const deleteAnimation = () => {
+    if (!entity || !anim || !od) return;
+    applyDoc(ops.deleteAnim(od.doc, entity, animIdx));
+    setAnimIdx((i) => Math.max(0, Math.min(i, entity.anims.length - 2)));
+    setFrameIdx(0);
+    setStatus(`Deleted animation ${anim.name}. Ctrl+Z brings it back.`);
+  };
+
+  const frameOp = (fn: () => TextDoc, nextFrame: number) => {
+    setPlaying(false);
+    applyDoc(fn());
+    setFrameIdx(nextFrame);
+  };
+  const addFrames = () =>
+    entity &&
+    anim &&
+    od &&
+    pickImages(`Add frames to ${anim.name}`, true, (paths) =>
+      frameOp(() => ops.insertFrames(od.doc, entity, animIdx, frameIdx, paths), frameIdx + 1),
+    );
+  const changeImage = () =>
+    entity &&
+    anim &&
+    od &&
+    pickImages(`Image for frame ${frameIdx + 1}`, false, ([p]) => frameOp(() => ops.setFramePath(od.doc, entity, animIdx, frameIdx, p), frameIdx));
+
   // ---------- keyboard ----------
   const keyRef = useRef<(e: KeyboardEvent) => void>(() => {});
   keyRef.current = (e: KeyboardEvent) => {
-    const inField = (e.target as HTMLElement)?.closest?.("input, select, textarea, .monaco-editor");
+    const inField = (e.target as HTMLElement)?.closest?.("input, select, textarea, .monaco-editor, .modal");
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
       e.preventDefault();
       saveAll();
@@ -511,6 +642,24 @@ export default function App() {
                     ))}
                   </select>
                 )}
+                {entity && odKind === "entity" && view === "visual" && (
+                  <div className="seg small">
+                    <button onClick={addAnimation} title="New animation">
+                      + Anim
+                    </button>
+                    {anim && (
+                      <>
+                        <button onClick={renameAnimation}>Rename</button>
+                        <button onClick={duplicateAnimation} title="Copy this animation under a new name">
+                          Copy
+                        </button>
+                        <button onClick={deleteAnimation} title="Delete this animation (Ctrl+Z to undo)">
+                          Delete
+                        </button>
+                      </>
+                    )}
+                  </div>
+                )}
                 <span className="spacer" />
                 <div className="seg">
                   <button className={view === "visual" ? "on" : ""} onClick={() => setView("visual")} disabled={!hasVisual}>
@@ -524,6 +673,13 @@ export default function App() {
 
               {view === "visual" && odKind === "models" ? (
                 <ModelsTable doc={od.doc} index={index} onApply={applyDoc} onOpen={openFile} />
+              ) : view === "visual" && odKind === "entity" && !entity?.anims.length ? (
+                <div className="empty">
+                  <p>No animations in this file yet.</p>
+                  <button className="primary" onClick={addAnimation}>
+                    + Add an animation
+                  </button>
+                </div>
               ) : view === "text" || !entity?.anims.length ? (
                 <TextEditor path={od.rel} text={serialize(od.doc)} onChange={onTextChange} revealLine={reveal} problems={problems[od.rel] ?? []} kind={kindOf(kinds, od.rel)} files={index.files} />
               ) : (
@@ -575,6 +731,34 @@ export default function App() {
                               <small>{f.state.delay}</small>
                             </button>
                           ))}
+                        </div>
+                        <div className="seg small frame-ops">
+                          <button onClick={addFrames} title="Add frames from images, after this one">
+                            + Frames
+                          </button>
+                          <button disabled={frameIdx === 0} onClick={() => frameOp(() => ops.moveFrame(od.doc, entity, animIdx, frameIdx, -1), frameIdx - 1)} title="Move this frame earlier">
+                            ◀
+                          </button>
+                          <button
+                            disabled={frameIdx >= anim.frames.length - 1}
+                            onClick={() => frameOp(() => ops.moveFrame(od.doc, entity, animIdx, frameIdx, 1), frameIdx + 1)}
+                            title="Move this frame later"
+                          >
+                            ▶
+                          </button>
+                          <button onClick={() => frameOp(() => ops.duplicateFrame(od.doc, entity, animIdx, frameIdx), frameIdx + 1)} title="Duplicate this frame">
+                            Dup
+                          </button>
+                          <button onClick={changeImage} title="Change this frame's image">
+                            Image…
+                          </button>
+                          <button
+                            disabled={anim.frames.length <= 1}
+                            onClick={() => frameOp(() => ops.deleteFrame(od.doc, entity, animIdx, frameIdx), Math.max(0, frameIdx - 1))}
+                            title="Delete this frame (Ctrl+Z to undo)"
+                          >
+                            ✕
+                          </button>
                         </div>
                         <span className="hint">
                           loop {anim.loop ? anim.loop.join(" ") : "off"} · ← → frames
@@ -629,6 +813,8 @@ export default function App() {
           </pre>
         </div>
       )}
+
+      {dialog}
 
       <footer className="status">
         <span>{status}</span>

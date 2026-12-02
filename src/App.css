@@ -505,3 +505,103 @@ small {
   color: var(--text);
   padding: 2px;
 }
+
+/* ---------- animation structure ---------- */
+.seg.small button {
+  padding: 2px 8px;
+  font-size: 12px;
+}
+.frame-ops {
+  margin-left: 8px;
+}
+button.primary {
+  background: #a16207;
+  border-color: var(--accent);
+}
+.empty p {
+  color: var(--muted);
+}
+
+/* ---------- dialogs ---------- */
+.modal-back {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 50;
+}
+.modal {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 14px 16px;
+  width: 360px;
+  max-width: calc(100vw - 32px);
+  max-height: calc(100vh - 64px);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5);
+}
+.modal.wide {
+  width: 760px;
+}
+.modal h3 {
+  margin: 0;
+  font-size: 14px;
+}
+.modal-note.bad {
+  color: var(--hit);
+  font-size: 12px;
+}
+.modal-buttons {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+}
+.picker-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.picker-bar select {
+  max-width: 360px;
+}
+.picker-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
+  gap: 6px;
+  overflow: auto;
+  min-height: 160px;
+  max-height: 55vh;
+  padding: 2px;
+}
+.thumb {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 6px 4px;
+  height: 104px;
+  background: #23272f;
+}
+.thumb canvas {
+  image-rendering: pixelated;
+  max-width: 80px;
+  max-height: 76px;
+}
+.thumb small {
+  font-size: 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+.thumb.on {
+  border-color: var(--accent);
+  background: #3b3214;
+}
