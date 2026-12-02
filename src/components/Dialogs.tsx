@@ -1,15 +1,21 @@
 /** Small in-app dialogs (the Tauri webview has no reliable window.prompt). */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { loadSprite } from "../images";
+import type { NewEntityType } from "../core/newEntity";
 
 function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: React.ReactNode; wide?: boolean }) {
+  const back = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    const h = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    // Escape closes only the topmost dialog.
+    const h = (e: KeyboardEvent) => {
+      const all = document.querySelectorAll(".modal-back");
+      if (e.key === "Escape" && all[all.length - 1] === back.current) onClose();
+    };
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
   }, [onClose]);
   return (
-    <div className="modal-back" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div className="modal-back" ref={back} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className={`modal ${wide ? "wide" : ""}`} role="dialog" aria-label={title}>
         <h3>{title}</h3>
         {children}
@@ -172,6 +178,132 @@ export function ImagePicker({
           {multi ? "Add frames" : "Use image"}
         </button>
       </div>
+    </Modal>
+  );
+}
+
+export interface NewEntityResult {
+  name: string;
+  type: NewEntityType;
+  mode: "load" | "know";
+  /** Folder for the new file, relative to the module root (e.g. data/chars/ken). */
+  folder: string;
+  /** Picked sprite as an index path. */
+  image: string;
+  starter: boolean;
+}
+
+/** Create a character, enemy or other entity from a starter template. */
+export function NewEntityDialog({
+  files,
+  takenNames,
+  absFor,
+  onOk,
+  onClose,
+}: {
+  files: string[];
+  takenNames: string[];
+  absFor: (rel: string) => string;
+  onOk: (r: NewEntityResult) => void;
+  onClose: () => void;
+}) {
+  const [name, setName] = useState("");
+  const [type, setType] = useState<NewEntityType>("player");
+  const [modeSet, setMode] = useState<"load" | "know" | null>(null);
+  const [folderSet, setFolder] = useState<string | null>(null);
+  const [image, setImage] = useState("");
+  const [starter, setStarter] = useState(true);
+  const [picking, setPicking] = useState(false);
+  // Players are loaded at startup; others only when a level needs them.
+  const mode = modeSet ?? (type === "player" ? "load" : "know");
+  const folder = folderSet ?? (name ? `data/chars/${name.toLowerCase()}` : "data/chars/");
+  const file = `${folder.replace(/\/+$/, "")}/${name.toLowerCase()}.txt`;
+  const lower = new Set(files.map((f) => f.toLowerCase()));
+  const clash = takenNames.some((t) => t.toLowerCase() === name.toLowerCase());
+  const exists = lower.has(file.toLowerCase());
+  const problem = !name
+    ? "Give it a name."
+    : /\s/.test(name + folder)
+      ? "Names and folders can't contain spaces."
+      : clash
+        ? "An entity with this name is already in models.txt."
+        : exists
+          ? `${file} already exists.`
+          : !/^data\//i.test(folder)
+            ? "The folder must be inside data/."
+            : !image
+              ? "Pick a sprite for it (any frame will do; you can replace it later)."
+              : null;
+  const imgFolder = image ? image.slice(0, image.lastIndexOf("/")) : folder;
+
+  return (
+    <Modal title="New entity" onClose={onClose}>
+      <div className="form">
+        <label>
+          Name
+          <input autoFocus value={name} onChange={(e) => setName(e.target.value.trim())} spellCheck={false} />
+        </label>
+        <label>
+          Type
+          <select value={type} onChange={(e) => setType(e.target.value as NewEntityType)}>
+            <option value="player">Player character</option>
+            <option value="enemy">Enemy</option>
+            <option value="npc">NPC (ally)</option>
+            <option value="item">Item</option>
+            <option value="obstacle">Obstacle</option>
+          </select>
+        </label>
+        <label title="load: kept in memory from startup (players, things spawned by scripts). know: loaded when a level needs it.">
+          models.txt
+          <select value={mode} onChange={(e) => setMode(e.target.value as "load" | "know")}>
+            <option value="load">load</option>
+            <option value="know">know</option>
+          </select>
+        </label>
+        <label>
+          Folder
+          <input value={folder} onChange={(e) => setFolder(e.target.value.trim())} spellCheck={false} />
+        </label>
+        <label>
+          Sprite
+          <span className="pick-row">
+            <button onClick={() => setPicking(true)}>{image ? "Change…" : "Pick…"}</button>
+            <span className="muted ellipsis" title={image}>
+              {image ? image.slice(image.lastIndexOf("/") + 1) : "none"}
+            </span>
+          </span>
+        </label>
+        <label className="check">
+          <input type="checkbox" checked={starter} onChange={(e) => setStarter(e.target.checked)} />
+          Starter animations ({type === "item" ? "idle" : type === "obstacle" ? "idle, pain, fall" : "idle, walk, attack1, pain, fall, rise, death" + (type === "player" ? ", jump" : "")})
+        </label>
+      </div>
+      <div className="modal-note">Creates {file} and registers it in models.txt. Nothing is written until you save.</div>
+      {problem && name && <div className="modal-note bad">{problem}</div>}
+      <div className="modal-buttons">
+        <button onClick={onClose}>Cancel</button>
+        <button
+          className="primary"
+          disabled={!!problem}
+          onClick={() => {
+            onOk({ name, type, mode, folder: folder.replace(/\/+$/, ""), image, starter });
+            onClose();
+          }}
+        >
+          Create
+        </button>
+      </div>
+      {picking && (
+        <ImagePicker
+          files={files}
+          startDir={imgFolder}
+          multi={false}
+          absFor={absFor}
+          title="Sprite for the new entity"
+          onPick={([p]) => setImage(p)}
+          onClose={() => setPicking(false)}
+        />
+      )}
     </Modal>
   );
 }

@@ -100,3 +100,19 @@ describe("addAnim", () => {
     );
   });
 });
+
+import { newEntityText } from "./newEntity";
+
+describe("new entity template", () => {
+  it("makes a playable starter character the parser reads back", () => {
+    const text = newEntityText({ name: "Ken", type: "player", image: "data/chars/ken/idle1.gif", width: 80, height: 100, starter: true });
+    const e = parseEntity(parseText(text));
+    expect(e.header).toMatchObject({ name: "Ken", type: "player" });
+    expect(e.anims.map((a) => a.name)).toEqual(["idle", "walk", "jump", "attack1", "pain", "fall", "rise", "death"]);
+    const atk = e.anims.find((a) => a.name === "attack1")!;
+    expect(atk.frames[0].state.attack).toMatchObject({ x: 40, y: 25, w: 36, h: 25 });
+    expect(atk.frames[1].state.attack).toBeNull();
+    expect(e.anims[0].frames[0].state).toMatchObject({ offset: { x: 40, y: 98 }, delay: 20, bbox: { x: 24, y: 10, w: 32, h: 85 } });
+    expect(text.endsWith("\r\n")).toBe(true);
+  });
+});

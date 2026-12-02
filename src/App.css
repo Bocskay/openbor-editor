@@ -401,6 +401,7 @@ small {
 /* ---------- models.txt table ---------- */
 .sidebar h4 .link {
   float: right;
+  margin-left: 8px;
   background: none;
   border: none;
   color: var(--accent);
@@ -604,4 +605,34 @@ button.primary {
 .thumb.on {
   border-color: var(--accent);
   background: #3b3214;
+}
+.form {
+  display: grid;
+  gap: 8px;
+}
+.form label {
+  display: grid;
+  grid-template-columns: 90px 1fr;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.form label.check {
+  display: flex;
+}
+.modal-note {
+  font-size: 12px;
+  color: var(--muted);
+}
+.pick-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.ellipsis {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

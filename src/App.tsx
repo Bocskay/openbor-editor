@@ -4,7 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { api, inTauri } from "./api";
 import { TextDoc, parseText, serialize } from "./core/text";
 import { parseEntity, setFrameProp, FrameProp, FrameState } from "./core/entity";
-import { parseModels, ModelsFile } from "./core/models";
+import { parseModels, addEntry, ModelsFile } from "./core/models";
 import { FileIndex, buildIndex, resolveRef, joinPath } from "./core/paths";
 import { loadSprite, clearSpriteCache, Sprite } from "./images";
 import { checkDoc, classifyFiles, kindOf, FileKind, Problem } from "./core/validate";
@@ -12,7 +12,8 @@ import { AnimCanvas, Tool } from "./components/AnimCanvas";
 import { Inspector } from "./components/Inspector";
 import { ModelsTable } from "./components/ModelsTable";
 import { TextEditor } from "./components/TextEditor";
-import { NameDialog, ImagePicker } from "./components/Dialogs";
+import { NameDialog, ImagePicker, NewEntityDialog, NewEntityResult } from "./components/Dialogs";
+import { newEntityText } from "./core/newEntity";
 import { ANIM_NAMES } from "./core/schema/docs";
 import * as ops from "./core/animOps";
 import "./App.css";
@@ -417,6 +418,48 @@ export default function App() {
     );
   };
 
+  /** Create an entity file from the starter template and register it in models.txt (both unsaved). */
+  const createEntity = async (r: NewEntityResult) => {
+    if (!root || !modelsRel) return setStatus("This module has no data/models.txt to register the entity in.");
+    try {
+      const s = await loadSprite(absOf(r.image));
+      const image = "data/" + r.image.slice(5);
+      const text = newEntityText({ name: r.name, type: r.type, image, width: s?.width ?? 64, height: s?.height ?? 96, starter: r.starter });
+      const rel = `${r.folder}/${r.name.toLowerCase()}.txt`;
+      const mo = docs[modelsRel] ?? (await (async () => {
+        const t = await api.readText(joinPath(root, modelsRel));
+        return { rel: modelsRel, doc: parseText(t.text), encoding: t.encoding, savedText: t.text, past: [], future: [] } as OpenDoc;
+      })());
+      const mdoc = addEntry(mo.doc, parseModels(mo.doc), { mode: r.mode, name: r.name, path: rel });
+      setDocs((d) => ({
+        ...d,
+        [modelsRel]: { ...mo, doc: mdoc, past: [...mo.past.slice(-199), mo.doc], future: [] },
+        // savedText "" marks it unsaved, so Save writes it.
+        [rel]: { rel, doc: parseText(text), encoding: "utf8", savedText: "", past: [], future: [] },
+      }));
+      setIndex((ix) => buildIndex([...ix.files, rel]));
+      setKinds((k) => new Map(k).set(rel, "entity"));
+      setCurrent(rel);
+      setAnimIdx(0);
+      setFrameIdx(0);
+      setView("visual");
+      setStatus(`Created ${r.name} (${rel}) and added it to models.txt. Save to write both files.`);
+    } catch (e) {
+      setStatus(`Couldn't create ${r.name}: ${e}`);
+    }
+  };
+
+  const newEntity = () =>
+    setDialog(
+      <NewEntityDialog
+        files={index.files}
+        takenNames={models?.entries.map((e) => e.name) ?? []}
+        absFor={absOf}
+        onOk={createEntity}
+        onClose={closeDialog}
+      />,
+    );
+
   const renameAnimation = () =>
     entity &&
     anim &&
@@ -584,9 +627,14 @@ export default function App() {
               <h4>
                 Entities ({models?.entries.length ?? 0})
                 {modelsRel && (
-                  <button className="link" onClick={() => (openFile(modelsRel), setView("visual"))} title="Edit models.txt as a table">
-                    Edit list
-                  </button>
+                  <>
+                    <button className="link" onClick={newEntity} title="New character, enemy or item from a starter template">
+                      + New
+                    </button>
+                    <button className="link" onClick={() => (openFile(modelsRel), setView("visual"))} title="Edit models.txt as a table">
+                      Edit list
+                    </button>
+                  </>
                 )}
               </h4>
               <ul>

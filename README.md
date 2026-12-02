@@ -31,8 +31,17 @@ Other commands:
 4. Tools: **Anchor** (1) drags the sprite against the anchor cross,
    **Body box** (2) and **Attack box** (3) draw a new box, drag inside to move, or
    drag the corner square to resize. Exact numbers are in the panel on the right.
-5. **Text** shows the raw file; edits in either view show up in the other.
-6. **Save** (Ctrl+S). **▶ Play** (F5) saves, then runs the engine with the module
+5. **+ Anim**, **Rename**, **Copy** and **Delete** manage animations. Under the
+   timeline, **+ Frames** adds frames from images (Shift+click picks a range),
+   ◀ ▶ reorder, **Dup** duplicates, **Image…** swaps the sprite and ✕ deletes.
+   Other frames keep their exact anchor, delay and boxes.
+6. **+ New** (above the entity list) makes a player, enemy, NPC, item or obstacle
+   from a starter template with one sprite, and registers it in `models.txt`.
+7. **Edit list** opens `models.txt` as a table: load/know, rename, reorder, add,
+   remove, and limits such as `maxattacks`.
+8. **Text** shows the raw file with autocomplete (Ctrl+Space) and hover help;
+   edits in either view show up in the other.
+9. **Save** (Ctrl+S). **▶ Play** (F5) saves, then runs the engine with the module
    folder as its working folder. When you close the game, its log opens at the
    bottom; click a line that names a file to jump to it.
 
@@ -77,4 +86,7 @@ The **Engine** menu lists every OpenBOR.exe found next to the module and under
 ## Not done yet
 
 - Newer `collision.index` / `attack.*` property style: shown, but edit those boxes in Text view.
+- Frame-number commands (`loop` start/end, `jumpframe`, `throwframe`, `counterrange`...)
+  are not renumbered when frames are added, moved or deleted. `move`/`movea`/`movez`
+  don't travel with a moved frame either. Check those in Text view.
 - Level editor, script IDE, pak tools, palettes (later phases of the plan).

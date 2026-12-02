@@ -44,6 +44,7 @@ const commands: Record<string, (a: any) => unknown> = {
       copyFileSync(target, dest);
       backup = dest;
     }
+    mkdirSync(dirname(target), { recursive: true });
     writeFileSync(target, bytes);
     return backup;
   },
