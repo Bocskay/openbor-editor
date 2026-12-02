@@ -47,6 +47,25 @@ const commands: Record<string, (a: any) => unknown> = {
     writeFileSync(target, bytes);
     return backup;
   },
+  find_engines: ({ root }) => {
+    const out: string[] = [];
+    const scan = (d: string, depth: number) => {
+      for (const n of readdirSync(d)) {
+        const p = join(d, n);
+        if (statSync(p).isDirectory()) {
+          if (depth > 0) scan(p, depth - 1);
+        } else if (/^openbor.*\.exe$/i.test(n)) out.push(p);
+      }
+    };
+    let d = root;
+    for (;;) {
+      if (existsSync(join(d, "OpenBOR.exe"))) out.push(join(d, "OpenBOR.exe"));
+      if (existsSync(join(d, "downloads", "engine"))) scan(join(d, "downloads", "engine"), 6);
+      const p = dirname(d);
+      if (p === d) return out;
+      d = p;
+    }
+  },
   guess_engine: ({ root }) => {
     let d = root;
     for (;;) {

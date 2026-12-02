@@ -166,6 +166,44 @@ fn guess_engine(root: String) -> Option<String> {
     None
 }
 
+fn find_exes(dir: &Path, depth: u32, out: &mut Vec<String>) {
+    let Ok(rd) = fs::read_dir(dir) else { return };
+    for entry in rd.flatten() {
+        let p = entry.path();
+        if p.is_dir() {
+            if depth > 0 {
+                find_exes(&p, depth - 1, out);
+            }
+        } else {
+            let name = entry.file_name().to_string_lossy().to_lowercase();
+            if name.starts_with("openbor") && name.ends_with(".exe") {
+                out.push(p.to_string_lossy().into_owned());
+            }
+        }
+    }
+}
+
+/// Engine builds near the module: OpenBOR.exe in any parent folder, plus
+/// anything under a parent's downloads/engine folder (e.g. a 3.x build for older mods).
+#[tauri::command]
+fn find_engines(root: String) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut dir = Some(PathBuf::from(root));
+    while let Some(d) = dir {
+        let exe = d.join("OpenBOR.exe");
+        if exe.is_file() {
+            out.push(exe.to_string_lossy().into_owned());
+        }
+        let engines = d.join("downloads").join("engine");
+        if engines.is_dir() {
+            find_exes(&engines, 6, &mut out);
+        }
+        dir = d.parent().map(Path::to_path_buf);
+    }
+    out.dedup();
+    out
+}
+
 #[derive(Clone, Serialize)]
 struct EngineExit {
     code: Option<i32>,
@@ -199,6 +237,7 @@ pub fn run() {
             write_text,
             read_bytes,
             guess_engine,
+            find_engines,
             play
         ])
         .run(tauri::generate_context!())

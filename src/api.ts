@@ -31,5 +31,6 @@ export const api = {
     invoke<string | null>("write_text", { root, rel, text, encoding }),
   readBytes: (path: string) => invoke<ArrayBuffer>("read_bytes", { path }),
   guessEngine: (root: string) => invoke<string | null>("guess_engine", { root }),
+  findEngines: (root: string) => invoke<string[]>("find_engines", { root }),
   play: (root: string, engine: string) => invoke<number>("play", { root, engine }),
 };

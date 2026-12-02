@@ -40,6 +40,14 @@ function lsSet(k: string, v: string) {
   }
 }
 
+/** "4.0 Build 7533 (G:/OpenBOR)" style label from an engine path. */
+function engineLabel(p: string): string {
+  const build = /build[ ._-]?(\d{3,5})/i.exec(p)?.[1];
+  const ver = /v?(\d)\.(\d)/i.exec(p.split(/[\\/]/).find((s) => /v?\d\.\d/.test(s)) ?? "")?.slice(1, 3).join(".");
+  if (build) return `${ver ? ver + " " : ""}Build ${build}`;
+  return p;
+}
+
 export default function App() {
   const [root, setRoot] = useState<string | null>(null);
   const [index, setIndex] = useState<FileIndex>(buildIndex([]));
@@ -64,6 +72,7 @@ export default function App() {
   const [kinds, setKinds] = useState<Map<string, FileKind>>(new Map());
   const [problems, setProblems] = useState<Record<string, Problem[]>>({});
   const [showProblems, setShowProblems] = useState(false);
+  const [engines, setEngines] = useState<string[]>([]);
 
   const od = current ? docs[current] : null;
   const entity = useMemo(() => (od ? parseEntity(od.doc) : null), [od?.doc]);
@@ -278,6 +287,11 @@ export default function App() {
     }
   };
 
+  useEffect(() => {
+    if (!root) return;
+    api.findEngines(root).then(setEngines).catch(() => setEngines([]));
+  }, [root]);
+
   const pickEngine = async () => {
     const f = await openDialog({ title: "Pick OpenBOR.exe", filters: [{ name: "OpenBOR", extensions: ["exe", "*"] }] });
     if (typeof f === "string") {
@@ -389,9 +403,26 @@ export default function App() {
           Redo
         </button>
         <span className="spacer" />
-        <button className="engine" onClick={pickEngine} title={engine || "Pick OpenBOR.exe"}>
-          Engine: {engine ? engine.split(/[\\/]/).slice(-2).join("/") : "not set"}
-        </button>
+        <select
+          className="engine"
+          title={engine || "Pick the OpenBOR engine to play with"}
+          value={engine}
+          onChange={(e) => {
+            if (e.target.value === "__browse") pickEngine();
+            else {
+              setEngine(e.target.value);
+              lsSet(LS_ENGINE, e.target.value);
+            }
+          }}
+        >
+          {!engine && <option value="">Engine: not set</option>}
+          {[...new Set([engine, ...engines].filter(Boolean))].map((p) => (
+            <option key={p} value={p}>
+              Engine: {engineLabel(p)}
+            </option>
+          ))}
+          <option value="__browse">Browse for OpenBOR.exe…</option>
+        </select>
         <button
           className={`problems-btn ${allProblems.some((p) => p.severity === "error") ? "has-errors" : allProblems.length ? "has-warnings" : ""}`}
           onClick={() => setShowProblems((s) => !s)}

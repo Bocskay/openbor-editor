@@ -12,7 +12,7 @@ function walk(dir: string, out: string[] = []): string[] {
   for (const name of readdirSync(dir)) {
     const p = join(dir, name);
     const s = statSync(p);
-    if (s.isDirectory()) walk(p, out);
+    if (s.isDirectory()) { if (name !== ".git") walk(p, out); }
     else if (/\.txt$/i.test(name)) out.push(p);
   }
   return out;

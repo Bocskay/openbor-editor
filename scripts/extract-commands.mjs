@@ -25,6 +25,9 @@ for (const [fn, key] of Object.entries(lists)) {
   const end = text.indexOf("return result;", start);
   const body = text.slice(start, end);
   const names = [...body.matchAll(/LIST_ADD\(\s*\w+\s*,\s*"([^"]+)"\s*\)/g)].map((m) => m[1].toLowerCase());
+  // The model list also generates attack11..attack{amax} in a loop.
+  const amax = /int\s+i\s*,\s*amax\s*=\s*(\d+)/.exec(body);
+  if (key === "model" && amax) for (let i = 11; i <= +amax[1]; i++) names.push(`attack${i}`);
   out.lists[key] = [...new Set(names)].sort();
 }
 

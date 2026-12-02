@@ -15,7 +15,8 @@ npm run tauri dev  # opens the editor window, reloads on code changes
 Other commands:
 
 - `npm test` runs the parser tests, including a byte-for-byte round trip over every
-  `.txt` file in `G:\OpenBOR\downloads\samples`.
+  `.txt` file in `G:\OpenBOR\downloads\samples` (the two templates plus four public mods
+  in `samples\test-mods`, text files only, about 2,900 files).
 - `npm run tauri build` makes an installer in `src-tauri\target\release\bundle`.
 - While `npm run tauri dev` is running, http://localhost:1420 also works in a normal
   browser for quick UI checks (file access goes through `devBridge.ts`; Play is
@@ -34,6 +35,22 @@ Other commands:
 6. **Save** (Ctrl+S). **▶ Play** (F5) saves, then runs the engine with the module
    folder as its working folder. When you close the game, its log opens at the
    bottom; click a line that names a file to jump to it.
+
+## Problems and older mods
+
+The editor supports older 3.x mods and warns about anything OpenBOR 4.0 may not handle.
+When a module opens, every entity, level and levels.txt file is checked:
+
+- **Commands 4.0 doesn't recognise** (warning). Usually from 3.x mods or typos. Known
+  replacements get a hint, e.g. `counterframe` → `counterrange`, `dot` → `attack.damage.recursive.*`.
+- **Missing files** (error): any `data/...` path that isn't in the module.
+
+Problems show in the **⚠ Problems** panel (click one to jump to the line), as badges in the
+entity list and as squiggles in the Text view. The command lists come from the engine source:
+run `node scripts/extract-commands.mjs` after updating `downloads/engine-source`.
+
+The **Engine** menu lists every OpenBOR.exe found next to the module and under
+`downloads/engine`, so a 3.x build can be used for mods that need it.
 
 ## How it keeps your files safe
 

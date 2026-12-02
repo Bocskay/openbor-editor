@@ -33,6 +33,7 @@ const LISTS: Partial<Record<FileKind, Set<string>>> = {
 /** Older commands with a known 4.0 replacement. */
 export const LEGACY_HINTS: Record<string, string> = {
   counterframe: "4.0 replaced it with counterrange {start} {end} {condition} {damaged}.",
+  dot: "4.0 replaced damage over time with the attack.damage.recursive.* properties (force, index, mode, rate, time, type).",
 };
 
 const FILE_ARG = /^data[\\/].+\.[a-z0-9]{2,4}$/i;
