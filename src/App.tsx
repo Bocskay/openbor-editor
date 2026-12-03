@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { listen } from "@tauri-apps/api/event";
 import { api, inTauri } from "./api";
-import { TextDoc, parseText, serialize } from "./core/text";
+import { TextDoc, parseText, serialize, replaceLine, rewriteArgs } from "./core/text";
 import { parseEntity, setFrameProp, FrameProp, FrameState } from "./core/entity";
 import { parseModels, addEntry, ModelsFile } from "./core/models";
 import { FileIndex, buildIndex, resolveRef, joinPath } from "./core/paths";
@@ -12,7 +12,7 @@ import { AnimCanvas, Tool } from "./components/AnimCanvas";
 import { Inspector } from "./components/Inspector";
 import { ModelsTable } from "./components/ModelsTable";
 import { TextEditor } from "./components/TextEditor";
-import { NameDialog, ImagePicker, NewEntityDialog, NewEntityResult, NewStageDialog, NewStageResult, NewScriptDialog, NewScriptResult, ScriptTarget } from "./components/Dialogs";
+import { NameDialog, ImagePicker, NewEntityDialog, NewEntityResult, NewStageDialog, NewStageResult, NewScriptDialog, NewScriptResult, ScriptTarget, ReleaseDialog } from "./components/Dialogs";
 import { hooksFor, scriptStub, libraryStub, findHook, setEntityHook, setLevelHook, hookLines, parseScriptErrors } from "./core/script";
 import { scanCommands } from "./core/scan";
 import { LevelOrderView } from "./components/LevelOrderView";
@@ -96,6 +96,7 @@ export default function App() {
   /** Script file (module-relative, lower case) -> the hooks that run it. */
   const [scriptUses, setScriptUses] = useState<Record<string, { hook: string; by: string; where: "entity" | "level" }[]>>({});
 
+  const logRootRef = useRef<string | null>(null);
   const indexRef = useRef(index);
   indexRef.current = index;
   const od = current ? docs[current] : null;
@@ -305,8 +306,11 @@ export default function App() {
     const un = listen<{ code: number | null }>("engine-exited", async (e) => {
       setRunning(false);
       if (!root) return;
+      // A release test writes its log in the release folder.
+      const logDir = logRootRef.current ?? root;
+      logRootRef.current = null;
       try {
-        const t = await api.readText(joinPath(root, "Logs/OpenBorLog.txt"));
+        const t = await api.readText(joinPath(logDir, "Logs/OpenBorLog.txt"));
         setLog(t.text);
         // Script compile errors become problems on the script, so they show as squiggles.
         const errs = parseScriptErrors(t.text);
@@ -352,6 +356,65 @@ export default function App() {
       );
     } catch (e) {
       setStatus(String(e));
+    }
+  };
+
+  // ---------- release and pak tools ----------
+  const parentOf = (p: string) => p.replace(/[\\/][^\\/]*$/, "");
+  const baseOf = (p: string) => p.replace(/^.*[\\/]/, "");
+  const openRelease = () => {
+    if (!root) return;
+    const errors = allProblems.filter((p) => p.severity === "error").length;
+    setDialog(
+      <ReleaseDialog
+        defaultName={baseOf(root)}
+        defaultParent={joinPath(parentOf(root), "releases")}
+        engines={engines}
+        engine={engine}
+        errors={errors}
+        browseFolder={inTauri ? async () => {
+          const f = await openDialog({ directory: true, title: "Folder to put the release in" });
+          return typeof f === "string" ? f : null;
+        } : undefined}
+        onBuild={async (r) => {
+          if (!(await saveAll())) throw new Error("Couldn't save your changes first.");
+          const out = await api.exportRelease(root, r.engine, r.folder, r.name);
+          setStatus(`Built ${out.folder} (${out.files} files).`);
+          return out;
+        }}
+        onTest={async (folder, exe) => {
+          try {
+            logRootRef.current = folder;
+            await api.play(folder, exe);
+            setRunning(true);
+            setStatus(`Running the release in ${folder}. Close the game to see its log.`);
+          } catch (e) {
+            logRootRef.current = null;
+            setStatus(String(e));
+          }
+        }}
+        onReveal={(f) => api.reveal(f).catch((e) => setStatus(String(e)))}
+        onClose={closeDialog}
+      />,
+    );
+  };
+
+  /** Unpack someone's .pak into a new folder and open it as a module. */
+  const unpackPak = async () => {
+    const pak = inTauri
+      ? await openDialog({ title: "Pick a .pak file", filters: [{ name: "OpenBOR pak", extensions: ["pak", "PAK"] }] })
+      : window.prompt(".pak file path");
+    if (typeof pak !== "string" || !pak) return;
+    const suggested = joinPath(parentOf(pak), baseOf(pak).replace(/\.pak$/i, "") + " (unpacked)");
+    const dest = inTauri ? suggested : window.prompt("Unpack into (new or empty folder)", suggested);
+    if (!dest) return;
+    try {
+      setStatus(`Unpacking ${baseOf(pak)}…`);
+      const n = await api.unpackPak(pak, dest);
+      setStatus(`Unpacked ${n} files into ${dest}.`);
+      await openProject(dest);
+    } catch (e) {
+      setStatus(`Couldn't unpack: ${e}`);
     }
   };
 
@@ -513,9 +576,17 @@ export default function App() {
   const createEntity = async (r: NewEntityResult) => {
     if (!root || !modelsRel) return setStatus("This module has no data/models.txt to register the entity in.");
     try {
-      const s = await loadSprite(absOf(r.image));
-      const image = "data/" + r.image.slice(5);
-      const text = newEntityText({ name: r.name, type: r.type, image, width: s?.width ?? 64, height: s?.height ?? 96, starter: r.starter });
+      let text: string;
+      if (r.copyOf) {
+        // A copy keeps everything (sprite paths still point at the original's images); only the name changes.
+        const src = await loadOpenDoc(r.copyOf);
+        const nameLine = parseEntity(src.doc).header.commands.find((c) => c.command === "name");
+        text = serialize(nameLine ? replaceLine(src.doc, nameLine.line, rewriteArgs(src.doc.lines[nameLine.line].text, [r.name])) : src.doc);
+      } else {
+        const s = await loadSprite(absOf(r.image));
+        const image = "data/" + r.image.slice(5);
+        text = newEntityText({ name: r.name, type: r.type, image, width: s?.width ?? 64, height: s?.height ?? 96, starter: r.starter });
+      }
       const rel = `${r.folder}/${r.name.toLowerCase()}.txt`;
       const mo = docs[modelsRel] ?? (await (async () => {
         const t = await api.readText(joinPath(root, modelsRel));
@@ -601,6 +672,8 @@ export default function App() {
       <NewEntityDialog
         files={index.files}
         takenNames={models?.entries.map((e) => e.name) ?? []}
+        entities={entityFiles}
+        modeOf={(rel) => models?.entries.find((e) => resolveRef(index, e.path).path === rel)?.mode as "load" | "know" | undefined}
         absFor={absOf}
         onOk={createEntity}
         onClose={closeDialog}
@@ -792,6 +865,9 @@ export default function App() {
       <header className="toolbar">
         <strong className="brand">OpenBOR Editor</strong>
         <button onClick={pickProject}>Open module…</button>
+        <button onClick={unpackPak} title="Extract a game's .pak into a folder and open it">
+          Unpack .pak…
+        </button>
         <button onClick={saveAll} disabled={!anyDirty} title="Ctrl+S">
           Save{anyDirty ? " •" : ""}
         </button>
@@ -829,6 +905,9 @@ export default function App() {
           title="Compatibility and missing-file checks"
         >
           ⚠ {allProblems.length} problem{allProblems.length === 1 ? "" : "s"}
+        </button>
+        <button onClick={openRelease} disabled={!root || running} title="Pack the game into a .pak and build a folder you can share">
+          Release…
         </button>
         <button className="play" onClick={play} disabled={!root || running} title="F5: saves, then runs the engine on this module">
           {running ? "Running…" : "▶ Play"}

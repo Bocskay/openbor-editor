@@ -84,6 +84,24 @@ The **Engine** menu lists every OpenBOR.exe found next to the module and under
     with its walkable band; ↑ ↓ reorder (a stage keeps its `z` line), ✕ removes.
     The **HUD** tab lets you drag life bars, icons and the timer on a
     screen-sized preview.
+12. **Scripts.** The Scripts list on the left shows every `.c`/`.h` file and
+    what runs it (hover a name). Script files get C highlighting and
+    autocomplete for the engine's functions, `openborconstant("...")` names,
+    `openborvariant("...")` names, entity property names, and the
+    `getlocalvar("...")` values the engine passes to that hook. Ctrl+click a
+    path or `#include` to open it. **+ New** (or an entity's or stage's
+    **Scripts** menu) creates a script with starter code for a hook such as
+    `onspawnscript`, `didhitscript`, `levelscript` or a whole-game script like
+    `update.c`, and adds the hook line for you. When the game stops on a
+    script error, the error shows in Problems and in the script itself.
+13. **+ New** entity can also start from a copy of an existing one: same moves,
+    boxes and scripts, using the original sprites until you replace them.
+14. **Release…** saves, packs `data` into a `.pak` and builds a folder with the
+    engine, `Paks/<name>.pak` and empty Logs/Saves/ScreenShots: zip it to share
+    the game. **Test the release** plays that folder, so you see exactly what
+    players get. **Unpack .pak…** extracts any game's `.pak` into a new folder
+    and opens it, for learning from other mods. Packs use the classic format
+    every engine version reads.
 
 ## Layout
 
@@ -94,6 +112,9 @@ The **Engine** menu lists every OpenBOR.exe found next to the module and under
 | `src/core/models.ts` | `models.txt` reader |
 | `src/core/level.ts` | Stage model: layers, walls, holes, basemaps, spawn entries |
 | `src/core/levelOrder.ts` | `levels.txt` sets and HUD positions |
+| `src/core/script.ts` | Script hooks, starter code, includes, engine script errors |
+| `src/core/schema/script-api.json` | Engine script API, from `scripts/extract-script-api.mjs` |
+| `src-tauri/src/pak.rs` | `.pak` pack/unpack and release folders |
 | `src/core/paths.ts` | Case-insensitive path lookup inside a module |
 | `src/components/` | Canvas, inspector, Monaco text view |
 | `src-tauri/src/lib.rs` | File access, safe save, engine launch |
@@ -105,4 +126,6 @@ The **Engine** menu lists every OpenBOR.exe found next to the module and under
   such as `jumpframe` and `loop` start/end are renumbered automatically.)
 - Stages: less common spawn-entry commands (per-player spawns, entry scripts)
   and `branch` steps in `levels.txt` are edited in Text view.
-- Script IDE, pak tools, palettes (later phases of the plan).
+- Scripts: no step debugger, and function help covers the common functions only
+  (the rest autocomplete by name).
+- Palettes and remaps, scenes and select screens, live reload (Phase 4).

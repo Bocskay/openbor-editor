@@ -22,6 +22,19 @@ async function invoke<T>(cmd: string, args: Record<string, unknown>): Promise<T>
   return j.ok as T;
 }
 
+export interface PakEntry {
+  name: string;
+  offset: number;
+  size: number;
+}
+export interface Release {
+  folder: string;
+  engine: string;
+  pak: string;
+  files: number;
+  bytes: number;
+}
+
 export const api = {
   findModuleRoot: (path: string) => invoke<string>("find_module_root", { path }),
   listFiles: (root: string) => invoke<string[]>("list_files", { root }),
@@ -33,4 +46,10 @@ export const api = {
   guessEngine: (root: string) => invoke<string | null>("guess_engine", { root }),
   findEngines: (root: string) => invoke<string[]>("find_engines", { root }),
   play: (root: string, engine: string) => invoke<number>("play", { root, engine }),
+  packModule: (root: string, out: string) => invoke<{ files: number; bytes: number }>("pack_module", { root, out }),
+  listPak: (path: string) => invoke<PakEntry[]>("list_pak", { path }),
+  unpackPak: (path: string, dest: string) => invoke<number>("unpack_pak", { path, dest }),
+  exportRelease: (root: string, engine: string, dest: string, name: string) => invoke<Release>("export_release", { root, engine, dest, name }),
+  copyFile: (root: string, from: string, to: string) => invoke<void>("copy_file", { root, from, to }),
+  reveal: (path: string) => invoke<void>("reveal", { path }),
 };

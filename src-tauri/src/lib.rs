@@ -12,6 +12,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use tauri::{AppHandle, Emitter};
 
+mod pak;
+
 const EDITOR_DIR: &str = ".openbor-editor";
 const SKIP_DIRS: &[&str] = &[EDITOR_DIR, ".git", "node_modules"];
 
@@ -225,6 +227,55 @@ fn play(app: AppHandle, root: String, engine: String) -> Result<u32, String> {
     Ok(pid)
 }
 
+/// Pack the module's data folder into a .pak.
+#[tauri::command]
+fn pack_module(root: String, out: String) -> Result<pak::PackStats, String> {
+    pak::pack(Path::new(&root), Path::new(&out))
+}
+
+#[tauri::command]
+fn list_pak(path: String) -> Result<Vec<pak::Entry>, String> {
+    pak::list(Path::new(&path))
+}
+
+/// Extract a .pak into a new or empty folder.
+#[tauri::command]
+fn unpack_pak(path: String, dest: String) -> Result<usize, String> {
+    pak::unpack(Path::new(&path), Path::new(&dest))
+}
+
+/// Build a playable release folder: engine, Paks/<name>.pak, Logs, Saves, ScreenShots.
+#[tauri::command]
+fn export_release(root: String, engine: String, dest: String, name: String) -> Result<pak::Release, String> {
+    pak::export_release(Path::new(&root), Path::new(&engine), Path::new(&dest), &name)
+}
+
+/// Copy a file inside the module without overwriting (for templates that reuse sprites).
+#[tauri::command]
+fn copy_file(root: String, from: String, to: String) -> Result<(), String> {
+    let root = PathBuf::from(root);
+    let (src, dst) = (root.join(&from), root.join(&to));
+    if dst.exists() {
+        return Err(format!("{to} already exists."));
+    }
+    if let Some(parent) = dst.parent() {
+        fs::create_dir_all(parent).map_err(err)?;
+    }
+    fs::copy(&src, &dst).map(|_| ()).map_err(|e| format!("{from}: {e}"))
+}
+
+/// Show a folder in the system file manager.
+#[tauri::command]
+fn reveal(path: String) -> Result<(), String> {
+    #[cfg(windows)]
+    let cmd = "explorer";
+    #[cfg(target_os = "macos")]
+    let cmd = "open";
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let cmd = "xdg-open";
+    Command::new(cmd).arg(&path).spawn().map(|_| ()).map_err(err)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -238,7 +289,13 @@ pub fn run() {
             read_bytes,
             guess_engine,
             find_engines,
-            play
+            play,
+            pack_module,
+            list_pak,
+            unpack_pak,
+            export_release,
+            copy_file,
+            reveal
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

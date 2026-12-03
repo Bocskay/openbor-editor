@@ -191,22 +191,31 @@ export interface NewEntityResult {
   /** Picked sprite as an index path. */
   image: string;
   starter: boolean;
+  /** Module-relative entity file to copy instead of the starter template. */
+  copyOf?: string;
 }
 
 /** Create a character, enemy or other entity from a starter template. */
 export function NewEntityDialog({
   files,
   takenNames,
+  entities = [],
+  modeOf,
   absFor,
   onOk,
   onClose,
 }: {
   files: string[];
   takenNames: string[];
+  /** [name, module-relative file] of existing entities, to copy from. */
+  entities?: [string, string][];
+  /** models.txt mode of an existing entity file, so a copy loads the same way. */
+  modeOf?: (rel: string) => "load" | "know" | undefined;
   absFor: (rel: string) => string;
   onOk: (r: NewEntityResult) => void;
   onClose: () => void;
 }) {
+  const [copyOf, setCopyOf] = useState("");
   const [name, setName] = useState("");
   const [type, setType] = useState<NewEntityType>("player");
   const [modeSet, setMode] = useState<"load" | "know" | null>(null);
@@ -215,7 +224,7 @@ export function NewEntityDialog({
   const [starter, setStarter] = useState(true);
   const [picking, setPicking] = useState(false);
   // Players are loaded at startup; others only when a level needs them.
-  const mode = modeSet ?? (type === "player" ? "load" : "know");
+  const mode = modeSet ?? (copyOf ? modeOf?.(copyOf) : undefined) ?? (type === "player" ? "load" : "know");
   const folder = folderSet ?? (name ? `data/chars/${name.toLowerCase()}` : "data/chars/");
   const file = `${folder.replace(/\/+$/, "")}/${name.toLowerCase()}.txt`;
   const lower = new Set(files.map((f) => f.toLowerCase()));
@@ -231,7 +240,7 @@ export function NewEntityDialog({
           ? `${file} already exists.`
           : !/^data\//i.test(folder)
             ? "The folder must be inside data/."
-            : !image
+            : !image && !copyOf
               ? "Pick a sprite for it (any frame will do; you can replace it later)."
               : null;
   const imgFolder = image ? image.slice(0, image.lastIndexOf("/")) : folder;
@@ -239,10 +248,24 @@ export function NewEntityDialog({
   return (
     <Modal title="New entity" onClose={onClose}>
       <div className="form">
+        {entities.length > 0 && (
+          <label title="Copy an existing entity's animations, boxes and settings. The copy keeps using the original sprites until you replace its frames.">
+            Start from
+            <select value={copyOf} onChange={(e) => setCopyOf(e.target.value)}>
+              <option value="">Starter template</option>
+              {entities.map(([n, f]) => (
+                <option key={f} value={f}>
+                  Copy of {n}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <label>
           Name
           <input autoFocus value={name} onChange={(e) => setName(e.target.value.trim())} spellCheck={false} />
         </label>
+        {!copyOf && (
         <label>
           Type
           <select value={type} onChange={(e) => setType(e.target.value as NewEntityType)}>
@@ -253,6 +276,7 @@ export function NewEntityDialog({
             <option value="obstacle">Obstacle</option>
           </select>
         </label>
+        )}
         <label title="load: kept in memory from startup (players, things spawned by scripts). know: loaded when a level needs it.">
           models.txt
           <select value={mode} onChange={(e) => setMode(e.target.value as "load" | "know")}>
@@ -264,6 +288,7 @@ export function NewEntityDialog({
           Folder
           <input value={folder} onChange={(e) => setFolder(e.target.value.trim())} spellCheck={false} />
         </label>
+        {!copyOf && (<>
         <label>
           Sprite
           <span className="pick-row">
@@ -277,8 +302,12 @@ export function NewEntityDialog({
           <input type="checkbox" checked={starter} onChange={(e) => setStarter(e.target.checked)} />
           Starter animations ({type === "item" ? "idle" : type === "obstacle" ? "idle, pain, fall" : "idle, walk, attack1, pain, fall, rise, death" + (type === "player" ? ", jump" : "")})
         </label>
+        </>)}
       </div>
-      <div className="modal-note">Creates {file} and registers it in models.txt. Nothing is written until you save.</div>
+      <div className="modal-note">
+        Creates {file}
+        {copyOf ? ` as a copy of ${entities.find((e) => e[1] === copyOf)?.[0]} (same sprites, scripts and moves)` : ""} and registers it in models.txt. Nothing is written until you save.
+      </div>
       {problem && name && <div className="modal-note bad">{problem}</div>}
       <div className="modal-buttons">
         <button onClick={onClose}>Cancel</button>
@@ -286,7 +315,7 @@ export function NewEntityDialog({
           className="primary"
           disabled={!!problem}
           onClick={() => {
-            onOk({ name, type, mode, folder: folder.replace(/\/+$/, ""), image, starter });
+            onOk({ name, type, mode, folder: folder.replace(/\/+$/, ""), image, starter, copyOf: copyOf || undefined });
             onClose();
           }}
         >
@@ -603,6 +632,130 @@ export function NewScriptDialog({
           {existing && target !== "library" && target !== "global" ? "Link" : "Create"}
         </button>
       </div>
+    </Modal>
+  );
+}
+
+export interface ReleaseRequest {
+  name: string;
+  folder: string;
+  engine: string;
+}
+
+/** Build a playable game folder: engine + Paks/<name>.pak. */
+export function ReleaseDialog({
+  defaultName,
+  defaultParent,
+  engines,
+  engine,
+  errors,
+  browseFolder,
+  onBuild,
+  onTest,
+  onReveal,
+  onClose,
+}: {
+  defaultName: string;
+  /** Folder the release folder goes in by default. */
+  defaultParent: string;
+  engines: string[];
+  engine: string;
+  /** Number of problems marked as errors (missing files etc.). */
+  errors: number;
+  browseFolder?: () => Promise<string | null>;
+  onBuild: (r: ReleaseRequest) => Promise<{ folder: string; engine: string; pak: string; files: number; bytes: number }>;
+  onTest: (folder: string, engine: string) => void;
+  onReveal: (folder: string) => void;
+  onClose: () => void;
+}) {
+  const [name, setName] = useState(defaultName);
+  const [parent, setParent] = useState(defaultParent);
+  const [eng, setEng] = useState(engine);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState<{ folder: string; engine: string; pak: string; files: number; bytes: number } | null>(null);
+  const sep = parent.includes("\\") ? "\\" : "/";
+  const folder = `${parent.replace(/[\\/]+$/, "")}${sep}${name}`;
+  const problem = !name ? "Give the game a name." : /[<>:"/\\|?*]/.test(name) ? 'The name can\'t contain < > : " / \\ | ? *' : !eng ? "Pick the engine to ship with." : null;
+  const mb = (n: number) => (n / 1048576).toFixed(1) + " MB";
+
+  return (
+    <Modal title="Build a release" onClose={onClose}>
+      {!done ? (
+        <>
+          <div className="form">
+            <label title="Used for the folder and the .pak file name; the engine shows it when several paks are installed.">
+              Game name
+              <input autoFocus value={name} onChange={(e) => setName(e.target.value)} spellCheck={false} />
+            </label>
+            <label>
+              Put it in
+              <span className="pick-row">
+                <input value={parent} onChange={(e) => setParent(e.target.value)} spellCheck={false} style={{ flex: 1 }} />
+                {browseFolder && (
+                  <button
+                    onClick={async () => {
+                      const f = await browseFolder();
+                      if (f) setParent(f);
+                    }}
+                  >
+                    Browse…
+                  </button>
+                )}
+              </span>
+            </label>
+            <label>
+              Engine
+              <select value={eng} onChange={(e) => setEng(e.target.value)}>
+                {[...new Set([eng, ...engines].filter(Boolean))].map((p) => (
+                  <option key={p} value={p}>
+                    {p}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <div className="modal-note">
+            Saves your changes, then creates <code>{folder}</code> with {eng.replace(/^.*[\\/]/, "") || "the engine"}, <code>{`Paks${sep}${name || "game"}.pak`}</code> and empty Logs, Saves and
+            ScreenShots folders. Zip that folder to share the game. Your module is not changed.
+          </div>
+          {errors > 0 && <div className="modal-note bad">{errors} problem{errors > 1 ? "s" : ""} marked as errors (see Problems). The game may stop when it reaches them.</div>}
+          {(error || (problem && name)) && <div className="modal-note bad">{error ?? problem}</div>}
+          <div className="modal-buttons">
+            <button onClick={onClose}>Cancel</button>
+            <button
+              className="primary"
+              disabled={!!problem || busy}
+              onClick={async () => {
+                setBusy(true);
+                setError(null);
+                try {
+                  setDone(await onBuild({ name, folder, engine: eng }));
+                } catch (e) {
+                  setError(String(e));
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              {busy ? "Packing…" : "Build"}
+            </button>
+          </div>
+        </>
+      ) : (
+        <>
+          <div className="modal-note">
+            Built <code>{done.folder}</code>: {done.files} files packed into {done.pak.replace(/^.*[\\/]/, "")} ({mb(done.bytes)}).
+          </div>
+          <div className="modal-buttons">
+            <button onClick={() => onReveal(done.folder)}>Show folder</button>
+            <button onClick={() => (onTest(done.folder, done.engine), onClose())} className="primary">
+              ▶ Test the release
+            </button>
+            <button onClick={onClose}>Close</button>
+          </div>
+        </>
+      )}
     </Modal>
   );
 }

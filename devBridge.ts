@@ -16,6 +16,60 @@ function walk(root: string, dir: string, out: string[]) {
   }
 }
 
+function pakPack(root: string, out: string) {
+  const dataName = readdirSync(root).find((n) => n.toLowerCase() === "data" && statSync(join(root, n)).isDirectory());
+  if (!dataName) throw new Error(`No data folder in ${root}`);
+  const files: [string, string][] = [];
+  const collect = (dir: string, prefix: string) => {
+    for (const n of readdirSync(dir).sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()))) {
+      const p = join(dir, n);
+      if (statSync(p).isDirectory()) collect(p, `${prefix}\\${n}`);
+      else if (!["thumbs.db", "desktop.ini", ".ds_store"].includes(n.toLowerCase())) files.push([`${prefix}\\${n}`, p]);
+    }
+  };
+  collect(join(root, dataName), "data");
+  const parts: Buffer[] = [Buffer.from("PACK\0\0\0\0", "latin1")];
+  const table: Buffer[] = [];
+  let pos = 8;
+  for (const [name, p] of files) {
+    const d = readFileSync(p);
+    parts.push(d);
+    const nb = Buffer.from(name + "\0", "utf8");
+    const h = Buffer.alloc(12);
+    h.writeUInt32LE(12 + nb.length, 0);
+    h.writeUInt32LE(pos, 4);
+    h.writeUInt32LE(d.length, 8);
+    table.push(h, nb);
+    pos += d.length;
+  }
+  const foot = Buffer.alloc(4);
+  foot.writeUInt32LE(pos, 0);
+  mkdirSync(dirname(out), { recursive: true });
+  writeFileSync(out, Buffer.concat([...parts, ...table, foot]));
+  return { files: files.length, bytes: pos };
+}
+
+function pakList(path: string) {
+  const b = readFileSync(path);
+  if (b.length < 12 || b.toString("latin1", 0, 4) !== "PACK") throw new Error(`${path} is not an OpenBOR .pak file.`);
+  const wide = b.readUInt32LE(4) === 1;
+  const foot = wide ? 8 : 4;
+  const tableOffset = wide ? Number(b.readBigUInt64LE(b.length - 8)) : b.readUInt32LE(b.length - 4);
+  const headLen = wide ? 20 : 12;
+  const out: { name: string; offset: number; size: number }[] = [];
+  for (let at = tableOffset; at + headLen < b.length - foot; ) {
+    const rec = b.readUInt32LE(at);
+    if (rec <= headLen) break;
+    const offset = wide ? Number(b.readBigUInt64LE(at + 4)) : b.readUInt32LE(at + 4);
+    const size = wide ? Number(b.readBigUInt64LE(at + 12)) : b.readUInt32LE(at + 8);
+    const raw = b.subarray(at + headLen, at + rec);
+    const nameBytes = raw.subarray(0, raw.indexOf(0) < 0 ? raw.length : raw.indexOf(0));
+    out.push({ name: nameBytes.toString("utf8").replace(/\\/g, "/"), offset, size });
+    at += rec;
+  }
+  return out;
+}
+
 const commands: Record<string, (a: any) => unknown> = {
   find_module_root: ({ path }) => {
     if (basename(path).toLowerCase() === "data") return dirname(path);
@@ -67,6 +121,39 @@ const commands: Record<string, (a: any) => unknown> = {
       d = p;
     }
   },
+  // Pak tools: a Node copy of src-tauri/src/pak.rs (PAK32 write, PAK32/64 read), for browser testing.
+  pack_module: ({ root, out }) => pakPack(root, out),
+  list_pak: ({ path }) => pakList(path).map(({ name, offset, size }) => ({ name, offset, size })),
+  unpack_pak: ({ path, dest }) => {
+    const entries = pakList(path);
+    for (const e of entries) {
+      if (e.name.split("/").some((p) => p === ".." || p === "") || /^[a-z]:/i.test(e.name)) throw new Error(`Unsafe path in the .pak: ${e.name}`);
+      if (existsSync(join(dest, e.name))) throw new Error(`${join(dest, e.name)} already exists. Unpack into an empty folder.`);
+    }
+    const b = readFileSync(path);
+    for (const e of entries) {
+      mkdirSync(dirname(join(dest, e.name)), { recursive: true });
+      writeFileSync(join(dest, e.name), b.subarray(e.offset, e.offset + e.size));
+    }
+    return entries.length;
+  },
+  export_release: ({ root, engine, dest, name }) => {
+    if (existsSync(dest) && readdirSync(dest).length) throw new Error(`${dest} is not empty. Pick a new or empty folder.`);
+    mkdirSync(dest, { recursive: true });
+    copyFileSync(engine, join(dest, basename(engine)));
+    for (const n of readdirSync(dirname(engine))) if (/\.dll$/i.test(n)) copyFileSync(join(dirname(engine), n), join(dest, n));
+    for (const d of ["Paks", "Logs", "Saves", "ScreenShots"]) mkdirSync(join(dest, d), { recursive: true });
+    const pak = join(dest, "Paks", `${name}.pak`);
+    const s = pakPack(root, pak);
+    return { folder: dest, engine: join(dest, basename(engine)), pak, ...s };
+  },
+  copy_file: ({ root, from, to }) => {
+    if (existsSync(join(root, to))) throw new Error(`${to} already exists.`);
+    mkdirSync(dirname(join(root, to)), { recursive: true });
+    copyFileSync(join(root, from), join(root, to));
+    return null;
+  },
+  reveal: () => null,
   guess_engine: ({ root }) => {
     let d = root;
     for (;;) {
