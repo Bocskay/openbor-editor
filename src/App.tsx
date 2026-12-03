@@ -26,6 +26,10 @@ import { LevelView, EntityPreview } from "./components/LevelView";
 import { zBoundsFor, screenSize, parseLevel } from "./core/level";
 import { ANIM_NAMES } from "./core/schema/docs";
 import * as ops from "./core/animOps";
+import { StartScreen, NewGameWizard } from "./components/NewGame";
+import { GameBuilder, EntityCardData, LevelCardData } from "./components/GameBuilder";
+import { SECTIONS, SectionId, EntityInfo, LevelInfo, entityInfo, levelInfo, sectionOf, nextSteps, soundFiles, BOSS_MARK } from "./core/catalog";
+import { insertLine } from "./core/text";
 import "./App.css";
 
 interface OpenDoc {
@@ -40,6 +44,7 @@ interface OpenDoc {
 const LS_LAST = "openbor-editor.lastProject";
 const LS_ENGINE = "openbor-editor.engine";
 const LS_RESTART = "openbor-editor.restartOnSave";
+const LS_RECENT = "openbor-editor.recent";
 /** Module folder -> hash of the plugin code the user trusted there. */
 const LS_PLUGINS = "openbor-editor.trustedPlugins";
 const trustedPlugins = (): Record<string, string> => {
@@ -117,6 +122,10 @@ export default function App() {
   const [videoDoc, setVideoDoc] = useState<TextDoc | null>(null);
   /** Script file (module-relative, lower case) -> the hooks that run it. */
   const [playerNames, setPlayerNames] = useState<string[]>([]);
+  /** Game Builder section shown when no file is open (and the one "Back" returns to). */
+  const [page, setPage] = useState<SectionId>("home");
+  const [entityInfos, setEntityInfos] = useState<Record<string, EntityInfo>>({});
+  const [levelInfos, setLevelInfos] = useState<Record<string, LevelInfo>>({});
   const [scriptUses, setScriptUses] = useState<Record<string, { hook: string; by: string; where: "entity" | "level" }[]>>({});
 
   const logRootRef = useRef<string | null>(null);
@@ -160,6 +169,13 @@ export default function App() {
     });
   }, [od?.doc, od?.rel, kinds, index]);
   const allProblems = Object.values(problems).flat();
+  // Keep the Game Builder's cards in step with edits to the open file.
+  useEffect(() => {
+    if (!od) return;
+    const k = kindOf(kinds, od.rel);
+    if (k === "entity") setEntityInfos((m) => ({ ...m, [od.rel]: entityInfo(od.doc) }));
+    else if (k === "level") setLevelInfos((m) => ({ ...m, [od.rel]: levelInfo(od.doc) }));
+  }, [od?.doc, od?.rel, kinds]);
 
   // ---------- project ----------
   const openProject = useCallback(async (picked: string) => {
@@ -187,11 +203,15 @@ export default function App() {
       const found: Record<string, Problem[]> = {};
       const uses: Record<string, { hook: string; by: string; where: "entity" | "level" }[]> = {};
       const players: string[] = [];
+      const eInfo: Record<string, EntityInfo> = {};
+      const lInfo: Record<string, LevelInfo> = {};
       for (const [rel, kind] of k) {
         try {
           const d = (await readDoc(rel))!;
           const ps = checkDoc(kind, rel, d, idx);
           if (ps.length) found[rel] = ps;
+          if (kind === "entity") eInfo[rel] = entityInfo(d);
+          if (kind === "level") lInfo[rel] = levelInfo(d);
           if (kind === "entity" || kind === "level") {
             const ent = kind === "entity" ? parseEntity(d) : null;
             if (ent?.header.type?.toLowerCase() === "player" && ent.header.name) players.push(ent.header.name);
@@ -206,6 +226,9 @@ export default function App() {
         }
       }
       setProblems(found);
+      setEntityInfos(eInfo);
+      setLevelInfos(lInfo);
+      setPage("home");
       setScriptUses(uses);
       setPlayerNames(players);
       if (!lsGet(LS_ENGINE)) {
@@ -223,16 +246,43 @@ export default function App() {
     }
   }, []);
 
+  // The start screen lists recent games instead of reopening the last one.
+  const [recent, setRecent] = useState<string[]>(() => {
+    try {
+      const r = JSON.parse(lsGet(LS_RECENT) ?? "[]") as string[];
+      const last = lsGet(LS_LAST);
+      return last && !r.includes(last) ? [last, ...r] : r;
+    } catch {
+      return [];
+    }
+  });
+  const [wizard, setWizard] = useState(false);
   useEffect(() => {
-    const last = lsGet(LS_LAST);
-    if (last) openProject(last);
-  }, [openProject]);
+    if (!root) return;
+    setRecent((r) => {
+      const next = [root, ...r.filter((x) => x.toLowerCase() !== root.toLowerCase())].slice(0, 10);
+      lsSet(LS_RECENT, JSON.stringify(next));
+      return next;
+    });
+  }, [root]);
+  const forgetRecent = (p: string) =>
+    setRecent((r) => {
+      const next = r.filter((x) => x !== p);
+      lsSet(LS_RECENT, JSON.stringify(next));
+      return next;
+    });
 
+  const pickFolder = async (title: string) => {
+    const dir = inTauri ? await openDialog({ directory: true, title }) : window.prompt(title);
+    return typeof dir === "string" && dir ? dir : null;
+  };
   const pickProject = async () => {
-    const dir = inTauri
-      ? await openDialog({ directory: true, title: "Pick a module folder (the one containing data)" })
-      : window.prompt("Module folder path");
-    if (typeof dir === "string") openProject(dir);
+    const dir = await pickFolder("Pick a game folder (the one containing data)");
+    if (dir) openProject(dir);
+  };
+  const startNewGame = () => {
+    if (Object.values(docs).some(dirty) && !window.confirm("You have unsaved changes in this game. Start a new game anyway? (Unsaved changes are lost.)")) return;
+    setWizard(true);
   };
 
   const openFile = useCallback(
@@ -823,7 +873,7 @@ export default function App() {
   };
 
   /** Create an entity file from the starter template and register it in models.txt (both unsaved). */
-  const createEntity = async (r: NewEntityResult) => {
+  const createEntity = async (r: NewEntityResult & { boss?: boolean }) => {
     if (!root || !modelsRel) return setStatus("This module has no data/models.txt to register the entity in.");
     try {
       let text: string;
@@ -836,6 +886,12 @@ export default function App() {
         const s = await loadSprite(absOf(r.image));
         const image = "data/" + r.image.slice(5);
         text = newEntityText({ name: r.name, type: r.type, image, width: s?.width ?? 64, height: s?.height ?? 96, starter: r.starter });
+      }
+      if (r.boss) {
+        // Bosses are enemies spawned with "boss 1"; the mark lists it under Bosses until it is placed.
+        const d = parseText(text);
+        const typeLine = parseEntity(d).header.commands.find((c) => c.command === "type")?.line ?? 0;
+        text = serialize(insertLine(d, typeLine + 1, BOSS_MARK));
       }
       const rel = `${r.folder}/${r.name.toLowerCase()}.txt`;
       const mo = docs[modelsRel] ?? (await (async () => {
@@ -917,15 +973,17 @@ export default function App() {
     [docs, root],
   );
 
-  const newEntity = () =>
+  const newEntity = (type?: NewEntityResult["type"], boss?: boolean) =>
     setDialog(
       <NewEntityDialog
+        initialType={type}
+        title={boss ? "New boss" : undefined}
         files={index.files}
         takenNames={models?.entries.map((e) => e.name) ?? []}
         entities={entityFiles}
         modeOf={(rel) => models?.entries.find((e) => resolveRef(index, e.path).path === rel)?.mode as "load" | "know" | undefined}
         absFor={absOf}
-        onOk={createEntity}
+        onOk={(r) => createEntity({ ...r, boss })}
         onClose={closeDialog}
       />,
     );
@@ -1110,11 +1168,199 @@ export default function App() {
     return r.path ? { rel: r.path, line: m[2] ? parseInt(m[2], 10) : undefined } : null;
   };
 
+  // ---------- Game Builder data ----------
+  const builder = (() => {
+    const lo = levelsDoc ? parseLevelOrder(levelsDoc) : null;
+    const levelModes = new Map<string, string[]>();
+    for (const set of lo?.sets ?? [])
+      for (const st of set.steps)
+        if (st.kind === "file") {
+          const r = resolveRef(index, st.args[0] ?? "").path?.toLowerCase();
+          if (r) levelModes.set(r, [...new Set([...(levelModes.get(r) ?? []), set.name])]);
+        }
+    const levelName = (rel: string) => rel.replace(/^.*\//, "").replace(/\.txt$/i, "");
+    const bosses = new Set<string>();
+    const spawnedIn = new Map<string, string[]>();
+    for (const [rel, li] of Object.entries(levelInfos)) {
+      li.bosses.forEach((b) => bosses.add(b.toLowerCase()));
+      for (const n of new Set(li.spawns.map((x) => x.toLowerCase()))) spawnedIn.set(n, [...(spawnedIn.get(n) ?? []), levelName(rel)]);
+    }
+    const entities: EntityCardData[] = (models?.entries ?? []).map((e) => {
+      const rel = resolveRef(index, e.path).path;
+      const info = rel ? (entityInfos[rel] ?? null) : null;
+      const isBoss = bosses.has(e.name.toLowerCase()) || !!info?.bossMark;
+      return {
+        name: e.name,
+        rel,
+        mode: e.mode,
+        info,
+        section: info ? sectionOf(info, isBoss) : "other",
+        levels: spawnedIn.get(e.name.toLowerCase()) ?? [],
+        problems: rel ? (problems[rel]?.length ?? 0) : 1,
+        dirty: !!(rel && docs[rel] && dirty(docs[rel])),
+      };
+    });
+    const levelRels = [...kinds].filter(([, k]) => k === "level").map(([r]) => r);
+    const levels: LevelCardData[] = levelRels.map((rel) => ({
+      rel,
+      name: levelName(rel),
+      info: levelInfos[rel] ?? null,
+      modes: levelModes.get(rel.toLowerCase()) ?? [],
+      problems: problems[rel]?.length ?? 0,
+      dirty: !!(docs[rel] && dirty(docs[rel])),
+    }));
+    const scenes = [...kinds].filter(([, k]) => k === "scene").map(([r]) => r);
+    const selects = [...kinds].filter(([, k]) => k === "select").map(([r]) => r);
+    const snd = soundFiles(index.files);
+    const scripts = scriptFiles.map((f) => {
+      const u = scriptUses[f.toLowerCase()] ?? [];
+      const g = /^data\/scripts\/[^/]+\.c$/i.test(f) && findHook("global", f.replace(/^.*\//, "").toLowerCase());
+      return { rel: f, uses: u.length ? u.map((x) => `${x.hook} of ${x.by.replace(/^.*\//, "").replace(/\.txt$/i, "")}`).join(", ") : g ? `Run by the engine: ${g.doc}` : "Not used (may be #included)" };
+    });
+    const inModes = levels.filter((l) => l.modes.length);
+    const count = (id: SectionId) => entities.filter((e) => e.section === id).length;
+    const steps = nextSteps({
+      players: count("players"),
+      enemies: count("enemies") + count("bosses"),
+      bosses: entities.filter((e) => e.section === "bosses" && e.levels.length).length,
+      levelsInModes: inModes.length,
+      levelsWithoutEnemies: inModes.filter((l) => l.info && !l.info.spawns.some((n) => {
+        const en = entities.find((e) => e.name.toLowerCase() === n.toLowerCase());
+        return en && (en.section === "enemies" || en.section === "bosses");
+      })).map((l) => l.name),
+      hasSelect: selects.length > 0,
+      errors: allProblems.filter((p) => p.severity === "error").length,
+      modes: lo,
+    });
+    const counts: Partial<Record<SectionId, number>> = {
+      players: count("players"),
+      enemies: count("enemies"),
+      bosses: count("bosses"),
+      allies: count("allies"),
+      items: count("items"),
+      other: count("other"),
+      levels: levels.length,
+      modes: lo?.sets.length ?? 0,
+      scenes: scenes.length,
+      select: selects.length,
+      sounds: snd.music.length + snd.sounds.length,
+      scripts: scripts.length,
+    };
+    return { lo, entities, levels, scenes, selects, snd, scripts, steps, counts };
+  })();
+  const sectionCounts = builder.counts as Record<SectionId, number | undefined>;
+  const newLevelFromBuilder = () => {
+    const set = builder.lo?.sets[0];
+    if (!set) return setStatus("This game has no game mode in data/levels.txt to add a level to.");
+    newStage(set);
+  };
+  const newScene = () =>
+    setDialog(
+      <NameDialog
+        title="New cutscene"
+        taken={builder.scenes.map((r) => r.replace(/^.*\//, "").replace(/\.txt$/i, ""))}
+        okLabel="Create"
+        onClose={closeDialog}
+        onOk={(name) => {
+          const rel = `data/scenes/${name.toLowerCase()}.txt`;
+          setDocs((d) => ({ ...d, [rel]: { rel, doc: parseText("# Cutscene: add animated GIFs with + Animation, then add this scene to a game mode.\r\n"), encoding: "utf8", savedText: "", past: [], future: [] } }));
+          setIndex((ix) => buildIndex([...ix.files, rel]));
+          setKinds((k) => new Map(k).set(rel, "scene"));
+          setCurrent(rel);
+          setView("visual");
+          setStatus(`Created ${rel}. Save to write it; add it to a game mode in Game modes to play it.`);
+        }}
+      />,
+    );
+
+  const filesPage = (
+    <div className="files-page">
+      <input className="filter" placeholder="Filter…" value={filter} onChange={(e) => setFilter(e.target.value)} />
+      <div className="files-cols sidebar">
+          {root && (
+            <>
+              <h4>
+                Entities ({models?.entries.length ?? 0})
+                {modelsRel && (
+                  <>
+                    <button className="link" onClick={() => newEntity()} title="New character, enemy or item from a starter template">
+                      + New
+                    </button>
+                    <button className="link" onClick={() => (openFile(modelsRel), setView("visual"))} title="Edit models.txt as a table">
+                      Edit list
+                    </button>
+                  </>
+                )}
+              </h4>
+              <ul>
+                {entries.map((e) => {
+                  const r = resolveRef(index, e.path);
+                  return (
+                    <li
+                      key={e.line}
+                      className={`${r.path === current ? "sel" : ""} ${r.path ? "" : "missing"}`}
+                      title={r.path ? e.path : `Missing file: ${e.path}`}
+                      onClick={() => r.path && openFile(r.path)}
+                    >
+                      <span className={`mode ${e.mode}`}>{e.mode}</span> {e.name}
+                      {r.path && docs[r.path] && dirty(docs[r.path]) && <span className="flag">•</span>}
+                      {r.path && problems[r.path] && (
+                        <span className={`flag ${problems[r.path].some((p) => p.severity === "error") ? "err" : "warn"}`}>⚠{problems[r.path].length}</span>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+              <h4>Other files</h4>
+              <ul>
+                {otherTxt.map((f) => (
+                  <li key={f} className={f === current ? "sel" : ""} onClick={() => openFile(f)}>
+                    {f.replace(/^data\//i, "")}
+                    {docs[f] && dirty(docs[f]) && <span className="flag">•</span>}
+                  </li>
+                ))}
+              </ul>
+              <h4>
+                Scripts ({scriptFiles.length})
+                <button className="link" onClick={() => newScript()} title="New script for an entity, a stage or the whole game">
+                  + New
+                </button>
+              </h4>
+              <ul>
+                {scriptFiles
+                  .filter((f) => f.toLowerCase().includes(filter.toLowerCase()))
+                  .map((f) => {
+                    const uses = scriptUses[f.toLowerCase()] ?? [];
+                    const global = /^data\/scripts\/[^/]+\.c$/i.test(f) && findHook("global", f.replace(/^.*\//, "").toLowerCase());
+                    return (
+                      <li
+                        key={f}
+                        className={`${f === current ? "sel" : ""} ${problems[f] ? "has-problem" : ""}`}
+                        onClick={() => openFile(f)}
+                        title={uses.length ? uses.map((u) => `${u.hook} of ${u.by.replace(/^.*\//, "")}`).join("\n") : global ? `Run by the engine: ${global.doc}` : "Not used by any entity or stage (may be #included)"}
+                      >
+                        {f.replace(/^data\/scripts\//i, "").replace(/^data\//i, "")}
+                        {docs[f] && dirty(docs[f]) && <span className="flag">•</span>}
+                        {problems[f] && <span className="flag err">⚠{problems[f].length}</span>}
+                        {!uses.length && !global && <span className="muted"> ·</span>}
+                      </li>
+                    );
+                  })}
+              </ul>
+            </>
+          )}
+      </div>
+    </div>
+  );
+
   return (
     <div className="app">
       <header className="toolbar">
         <strong className="brand">OpenBOR Editor</strong>
-        <button onClick={pickProject}>Open module…</button>
+        <button onClick={startNewGame} title="Make a new game from scratch">
+          New game…
+        </button>
+        <button onClick={pickProject}>Open game…</button>
         <button onClick={unpackPak} title="Extract a game's .pak into a folder and open it">
           Unpack .pak…
         </button>
@@ -1200,92 +1446,80 @@ export default function App() {
         )}
       </header>
 
+      {wizard && (
+        <NewGameWizard
+          engine={engine}
+          pickFolder={pickFolder}
+          onCancel={() => setWizard(false)}
+          onDone={async (folder) => {
+            setWizard(false);
+            await openProject(folder);
+            setStatus(`Made your new game in ${folder}. Press ▶ Play to try it, then replace the placeholder figures and backgrounds with your own art.`);
+          }}
+        />
+      )}
       <div className="main">
-        <aside className="sidebar">
-          <input className="filter" placeholder="Filter…" value={filter} onChange={(e) => setFilter(e.target.value)} />
+        <aside className="sidebar" hidden={!root}>
           {root && (
-            <>
-              <h4>
-                Entities ({models?.entries.length ?? 0})
-                {modelsRel && (
-                  <>
-                    <button className="link" onClick={newEntity} title="New character, enemy or item from a starter template">
-                      + New
-                    </button>
-                    <button className="link" onClick={() => (openFile(modelsRel), setView("visual"))} title="Edit models.txt as a table">
-                      Edit list
-                    </button>
-                  </>
-                )}
-              </h4>
-              <ul>
-                {entries.map((e) => {
-                  const r = resolveRef(index, e.path);
-                  return (
-                    <li
-                      key={e.line}
-                      className={`${r.path === current ? "sel" : ""} ${r.path ? "" : "missing"}`}
-                      title={r.path ? e.path : `Missing file: ${e.path}`}
-                      onClick={() => r.path && openFile(r.path)}
-                    >
-                      <span className={`mode ${e.mode}`}>{e.mode}</span> {e.name}
-                      {r.path && docs[r.path] && dirty(docs[r.path]) && <span className="flag">•</span>}
-                      {r.path && problems[r.path] && (
-                        <span className={`flag ${problems[r.path].some((p) => p.severity === "error") ? "err" : "warn"}`}>⚠{problems[r.path].length}</span>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
-              <h4>Other files</h4>
-              <ul>
-                {otherTxt.map((f) => (
-                  <li key={f} className={f === current ? "sel" : ""} onClick={() => openFile(f)}>
-                    {f.replace(/^data\//i, "")}
-                    {docs[f] && dirty(docs[f]) && <span className="flag">•</span>}
-                  </li>
-                ))}
-              </ul>
-              <h4>
-                Scripts ({scriptFiles.length})
-                <button className="link" onClick={() => newScript()} title="New script for an entity, a stage or the whole game">
-                  + New
+            <nav className="gb-nav">
+              {SECTIONS.map((sec) => (
+                <button
+                  key={sec.id}
+                  className={!od && page === sec.id ? "on" : od && page === sec.id ? "parent" : ""}
+                  onClick={() => (setPage(sec.id), setCurrent(null))}
+                  title={sec.blurb}
+                >
+                  <span className="gb-icon">{sec.icon}</span> {sec.title}
+                  {sectionCounts[sec.id] != null && <span className="gb-count">{sectionCounts[sec.id]}</span>}
                 </button>
-              </h4>
-              <ul>
-                {scriptFiles
-                  .filter((f) => f.toLowerCase().includes(filter.toLowerCase()))
-                  .map((f) => {
-                    const uses = scriptUses[f.toLowerCase()] ?? [];
-                    const global = /^data\/scripts\/[^/]+\.c$/i.test(f) && findHook("global", f.replace(/^.*\//, "").toLowerCase());
-                    return (
-                      <li
-                        key={f}
-                        className={`${f === current ? "sel" : ""} ${problems[f] ? "has-problem" : ""}`}
-                        onClick={() => openFile(f)}
-                        title={uses.length ? uses.map((u) => `${u.hook} of ${u.by.replace(/^.*\//, "")}`).join("\n") : global ? `Run by the engine: ${global.doc}` : "Not used by any entity or stage (may be #included)"}
-                      >
-                        {f.replace(/^data\/scripts\//i, "").replace(/^data\//i, "")}
-                        {docs[f] && dirty(docs[f]) && <span className="flag">•</span>}
-                        {problems[f] && <span className="flag err">⚠{problems[f].length}</span>}
-                        {!uses.length && !global && <span className="muted"> ·</span>}
-                      </li>
-                    );
-                  })}
-              </ul>
-            </>
+              ))}
+            </nav>
           )}
         </aside>
 
         <section className="center">
-          {!od && (
-            <div className="empty">
-              {root ? "Pick an entity on the left." : <button onClick={pickProject}>Open a module folder</button>}
-            </div>
+          {!od && !root && (
+            <StartScreen
+              recent={recent}
+              onNew={startNewGame}
+              onOpen={pickProject}
+              onOpenRecent={(p) => openProject(p)}
+              onForget={forgetRecent}
+            />
+          )}
+          {!od && root && (
+            <GameBuilder
+              section={page}
+              go={setPage}
+              gameName={root.replace(/^.*[\\/]/, "")}
+              entities={builder.entities}
+              levels={builder.levels}
+              modes={(builder.lo?.sets ?? []).map((st) => ({ name: st.name, stages: st.steps.filter((x) => x.kind === "file").length }))}
+              scenes={builder.scenes}
+              selects={builder.selects}
+              music={builder.snd.music}
+              sounds={builder.snd.sounds}
+              scripts={builder.scripts}
+              files={index.files}
+              steps={builder.steps}
+              entityPreview={entityPreview}
+              absFor={(ref) => absFor(ref)}
+              absOf={absOf}
+              open={(rel) => (openFile(rel), setView("visual"))}
+              newEntity={newEntity}
+              newLevel={newLevelFromBuilder}
+              newScene={newScene}
+              newScript={() => newScript()}
+              play={play}
+              filesPage={filesPage}
+            />
           )}
           {od && (
             <>
               <div className="doc-bar">
+                <button className="back" onClick={() => setCurrent(null)} title="Back to the Game Builder">
+                  ‹ {SECTIONS.find((x) => x.id === page)?.title}
+                </button>
                 <span className="doc-title">
                   {entity?.header.name ?? od.rel} {entity?.header.type && <small>{entity.header.type}</small>}
                 </span>

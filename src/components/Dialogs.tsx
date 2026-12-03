@@ -204,7 +204,11 @@ export function NewEntityDialog({
   absFor,
   onOk,
   onClose,
+  initialType,
+  title,
 }: {
+  initialType?: NewEntityType;
+  title?: string;
   files: string[];
   takenNames: string[];
   /** [name, module-relative file] of existing entities, to copy from. */
@@ -217,7 +221,7 @@ export function NewEntityDialog({
 }) {
   const [copyOf, setCopyOf] = useState("");
   const [name, setName] = useState("");
-  const [type, setType] = useState<NewEntityType>("player");
+  const [type, setType] = useState<NewEntityType>(initialType ?? "player");
   const [modeSet, setMode] = useState<"load" | "know" | null>(null);
   const [folderSet, setFolder] = useState<string | null>(null);
   const [image, setImage] = useState("");
@@ -246,7 +250,7 @@ export function NewEntityDialog({
   const imgFolder = image ? image.slice(0, image.lastIndexOf("/")) : folder;
 
   return (
-    <Modal title="New entity" onClose={onClose}>
+    <Modal title={title ?? "New entity"} onClose={onClose}>
       <div className="form">
         {entities.length > 0 && (
           <label title="Copy an existing entity's animations, boxes and settings. The copy keeps using the original sprites until you replace its frames.">

@@ -22,11 +22,45 @@ Other commands:
   browser for quick UI checks (file access goes through `devBridge.ts`; Play is
   only available in the real window).
 
+## Starting a game
+
+The start screen offers **New game**, **Open game** and your recent games.
+
+**New game** is a wizard for people who know how they want their game to play
+but not how OpenBOR works:
+
+1. **Style:** beat 'em up (walk up, down, left and right), side-scroller (left
+   and right only) or one-on-one fighter (single-screen arenas against rivals).
+2. **Name and folder:** pick an empty folder (or one to make the game in). The
+   starter template (an `openbor_template_*` folder under `downloads/samples`
+   next to the engine) supplies menus, fonts, sounds, the title screen and
+   effects. Its own characters and levels are left out.
+3. **Players:** one page per player with name, colour, health, speed, jump,
+   combo hits, run, grab and throw, block, and special moves typed as joystick
+   motions (`D F A` is down, forward, attack).
+4. **Bosses** (rivals for fighters): name, colour, health and size.
+5. **Levels** (arenas): length, how many of the standard enemy, which boss ends
+   it, and colours.
+6. **Make the game** writes everything and opens it in the Game Builder.
+
+Every character gets a placeholder figure for each of its moves, and every
+level gets a plain background, so the game plays straight away. Replace them with
+your own sprites in the animation editor and the level editor.
+
+## The Game Builder
+
+An open game shows sections on the left: Players, Enemies, Bosses, Allies &
+NPCs, Items & props, Effects & other, Levels, Game modes, Cutscenes, Select
+screens, Sounds & music, Scripts, Settings and All files. Each section shows
+picture cards with **+ New**; a card opens the matching editor, and **‹ Back**
+returns to the section. The **Game** page counts everything and lists next
+steps (a player, enemies, a level in a game mode, a boss, no problems).
+
 ## Using it
 
-1. **Open module…** and pick the folder that contains `data` (for example
+1. **Open game…** and pick the folder that contains `data` (for example
    `G:\OpenBOR\projects\template-sandbox`).
-2. Pick an entity on the left (the list comes from `data/models.txt`).
+2. Pick a section on the left, then a card (or use **All files**).
 3. Choose an animation, then a frame on the timeline (← → keys, Space plays).
 4. Tools: **Anchor** (1) drags the sprite against the anchor cross,
    **Body box** (2) and **Attack box** (3) draw a new box, drag inside to move, or
@@ -139,6 +173,11 @@ The **Engine** menu lists every OpenBOR.exe found next to the module and under
 | `src/core/models.ts` | `models.txt` reader |
 | `src/core/level.ts` | Stage model: layers, walls, holes, basemaps, spawn entries |
 | `src/core/levelOrder.ts` | `levels.txt` sets and HUD positions |
+| `src/core/catalog.ts` | Game Builder sections and what each file is for |
+| `src/core/newGame.ts` | New Game wizard output: characters, levels, template copy |
+| `src/core/figure.ts` | Placeholder figures and level panels (indexed PNG writer) |
+| `src/components/GameBuilder.tsx` | Game Builder home and section pages |
+| `src/components/NewGame.tsx` | Start screen and New Game wizard |
 | `src/core/scene.ts` | Cutscene and select screen files |
 | `src/core/indexed.ts` | GIF/PNG palette decoding and palette swaps |
 | `src/core/migrate.ts` | One-click fixes for 3.x commands |
@@ -162,4 +201,7 @@ The **Engine** menu lists every OpenBOR.exe found next to the module and under
 - Colours: palette edits apply to the whole palette file; drawing new pixels
   needs an image editor. Legacy `remap` sets are shown, and saved as new
   `alternatepal` images.
+- New Game: placeholder art only (no sprite import in the wizard yet: copy
+  sprites into the character's folder, then use **Image…** and **+ Frames**).
+  Fighter games use the engine's normal rules (no rounds or versus screen yet).
 - Scenes: `video` steps and select screen `load` lines are edited in Text view.

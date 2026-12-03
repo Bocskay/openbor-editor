@@ -170,6 +170,44 @@ const commands: Record<string, (a: any) => unknown> = {
   },
   reveal: () => null,
   stop_engine: () => false,
+  dir_state: ({ path }) => (!existsSync(path) ? "missing" : readdirSync(path).length ? "used" : "empty"),
+  copy_tree: ({ from, to, skip }) => {
+    let n = 0;
+    const go = (src: string, dst: string, rel: string) => {
+      mkdirSync(dst, { recursive: true });
+      for (const name of readdirSync(src)) {
+        const r = rel ? `${rel}/${name}` : name;
+        if ((skip as string[]).includes(r.toLowerCase())) continue;
+        const s = join(src, name);
+        const d = join(dst, name);
+        if (statSync(s).isDirectory()) go(s, d, r);
+        else {
+          if (existsSync(d)) throw new Error(`${d} already exists.`);
+          copyFileSync(s, d);
+          n++;
+        }
+      }
+    };
+    go(from, to, "");
+    return n;
+  },
+  find_templates: ({ start }) => {
+    const out: string[] = [];
+    const hasData = (p: string) => readdirSync(p).some((n) => n.toLowerCase() === "data" && statSync(join(p, n)).isDirectory());
+    const scan = (d: string, depth: number) => {
+      if (hasData(d)) return void out.push(d);
+      if (depth > 0) for (const n of readdirSync(d)) if (statSync(join(d, n)).isDirectory()) scan(join(d, n), depth - 1);
+    };
+    let d = start;
+    for (;;) {
+      const sm = join(d, "downloads", "samples");
+      if (existsSync(sm)) for (const n of readdirSync(sm)) if (n.toLowerCase().startsWith("openbor_template") && statSync(join(sm, n)).isDirectory()) scan(join(sm, n), 2);
+      const p = dirname(d);
+      if (p === d) break;
+      d = p;
+    }
+    return [...new Set(out)].sort();
+  },
   list_plugins: ({ root }) => {
     const dir = join(root, ".openbor-editor", "plugins");
     if (!existsSync(dir)) return [];

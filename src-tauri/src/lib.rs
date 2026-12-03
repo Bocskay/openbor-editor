@@ -366,6 +366,85 @@ fn copy_file(root: String, from: String, to: String) -> Result<(), String> {
     fs::copy(&src, &dst).map(|_| ()).map_err(|e| format!("{from}: {e}"))
 }
 
+/// "missing", "empty" or "used": whether a folder can take a new game.
+#[tauri::command]
+fn dir_state(path: String) -> String {
+    match fs::read_dir(&path) {
+        Err(_) => "missing".into(),
+        Ok(mut rd) => if rd.next().is_none() { "empty".into() } else { "used".into() },
+    }
+}
+
+/// Copy a folder tree for a new game. `skip` holds lower-case paths relative
+/// to `from` (forward slashes); a skipped folder skips everything inside it.
+/// Never overwrites: an existing file stops the copy.
+#[tauri::command]
+fn copy_tree(from: String, to: String, skip: Vec<String>) -> Result<usize, String> {
+    fn go(src: &Path, dst: &Path, rel: &str, skip: &[String], n: &mut usize) -> Result<(), String> {
+        fs::create_dir_all(dst).map_err(err)?;
+        for entry in fs::read_dir(src).map_err(err)?.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let r = if rel.is_empty() { name.clone() } else { format!("{rel}/{name}") };
+            if skip.iter().any(|s| *s == r.to_lowercase()) {
+                continue;
+            }
+            let (s, d) = (entry.path(), dst.join(&name));
+            if entry.file_type().map_err(err)?.is_dir() {
+                go(&s, &d, &r, skip, n)?;
+            } else {
+                if d.exists() {
+                    return Err(format!("{} already exists.", d.display()));
+                }
+                fs::copy(&s, &d).map_err(|e| format!("{r}: {e}"))?;
+                *n += 1;
+            }
+        }
+        Ok(())
+    }
+    let mut n = 0;
+    go(Path::new(&from), Path::new(&to), "", &skip, &mut n)?;
+    Ok(n)
+}
+
+/// Starter game templates near the engine: folders named openbor_template_*
+/// (holding a data folder) under a parent's downloads/samples.
+#[tauri::command]
+fn find_templates(start: String) -> Vec<String> {
+    fn has_data(p: &Path) -> bool {
+        fs::read_dir(p).map(|rd| rd.flatten().any(|e| e.path().is_dir() && e.file_name().to_string_lossy().eq_ignore_ascii_case("data"))).unwrap_or(false)
+    }
+    fn scan(d: &Path, depth: u32, out: &mut Vec<String>) {
+        if has_data(d) {
+            out.push(d.to_string_lossy().into_owned());
+            return;
+        }
+        if depth == 0 {
+            return;
+        }
+        for e in fs::read_dir(d).into_iter().flatten().flatten() {
+            if e.path().is_dir() {
+                scan(&e.path(), depth - 1, out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    let mut dir = Some(PathBuf::from(start));
+    while let Some(d) = dir {
+        let samples = d.join("downloads").join("samples");
+        if samples.is_dir() {
+            for e in fs::read_dir(&samples).into_iter().flatten().flatten() {
+                if e.file_name().to_string_lossy().to_lowercase().starts_with("openbor_template") && e.path().is_dir() {
+                    scan(&e.path(), 2, &mut out);
+                }
+            }
+        }
+        dir = d.parent().map(Path::to_path_buf);
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
 /// Show a folder in the system file manager.
 #[tauri::command]
 fn reveal(path: String) -> Result<(), String> {
@@ -397,6 +476,9 @@ pub fn run() {
             stop_engine,
             stat_files,
             list_plugins,
+            dir_state,
+            copy_tree,
+            find_templates,
             pack_module,
             list_pak,
             unpack_pak,

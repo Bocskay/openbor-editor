@@ -58,6 +58,11 @@ export const api = {
   exportRelease: (root: string, engine: string, dest: string, name: string) => invoke<Release>("export_release", { root, engine, dest, name }),
   copyFile: (root: string, from: string, to: string) => invoke<void>("copy_file", { root, from, to }),
   reveal: (path: string) => invoke<void>("reveal", { path }),
+  dirState: (path: string) => invoke<"missing" | "empty" | "used">("dir_state", { path }),
+  /** Copy a template's data folder; `skip` = lower-case relative paths to leave out. */
+  copyTree: (from: string, to: string, skip: string[]) => invoke<number>("copy_tree", { from, to, skip }),
+  /** Template module folders (openbor_template_*) found near a path. */
+  findTemplates: (start: string) => invoke<string[]>("find_templates", { start }),
   /** Plugin scripts in <module>/.openbor-editor/plugins. */
   listPlugins: (root: string) => invoke<{ file: string; code: string }[]>("list_plugins", { root }),
 };
