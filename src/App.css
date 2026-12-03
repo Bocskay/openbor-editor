@@ -927,3 +927,190 @@ button.primary {
 .hud-label {
   width: 110px;
 }
+
+/* ---------- scenes and select screens ---------- */
+.scene-view {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.scene-body {
+  flex: 1;
+  display: flex;
+  gap: 14px;
+  padding: 10px 14px;
+  overflow: auto;
+  min-height: 0;
+}
+.scene-steps {
+  width: 340px;
+  flex: none;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  align-self: flex-start;
+}
+.scene-steps .lo-step {
+  cursor: pointer;
+}
+.scene-steps .lo-step.on {
+  background: var(--panel-2);
+  outline: 1px solid var(--accent);
+}
+.scene-steps .lo-step.playing .lo-kind {
+  color: #22c55e;
+}
+.scene-stage-col {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.scene-screen {
+  position: relative;
+  overflow: hidden;
+  background: #000;
+  border: 1px solid var(--line);
+  flex: none;
+}
+.scene-screen img {
+  position: absolute;
+  left: 0;
+  top: 0;
+  image-rendering: pixelated;
+}
+.scene-fields,
+.select-fields {
+  max-width: 520px;
+}
+.select-fields {
+  width: 340px;
+  flex: none;
+}
+.select-players {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 6px;
+}
+.log .fix {
+  margin-left: 8px;
+  padding: 0 6px;
+  font-size: 11px;
+}
+
+/* ---------- palettes ---------- */
+.pal-view {
+  flex: 1;
+  display: flex;
+  gap: 16px;
+  padding: 10px 14px;
+  overflow: auto;
+  min-height: 0;
+}
+.pal-left {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.pal-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.pal-list button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 5px 8px;
+}
+.pal-list button.on {
+  outline: 2px solid var(--accent);
+}
+.pal-strip {
+  display: flex;
+}
+.pal-strip i {
+  width: 9px;
+  height: 9px;
+}
+.pal-canvas {
+  background: repeating-conic-gradient(#2a2e37 0% 25%, #22252d 0% 50%) 0 0 / 16px 16px;
+  border: 1px solid var(--line);
+  align-self: flex-start;
+  padding: 8px;
+}
+.pal-canvas canvas {
+  image-rendering: pixelated;
+  cursor: crosshair;
+  display: block;
+}
+.pal-right {
+  width: 300px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.pal-grid {
+  display: grid;
+  grid-template-columns: repeat(16, 1fr);
+  gap: 1px;
+  background: var(--line);
+  border: 1px solid var(--line);
+}
+.pal-grid .sw {
+  aspect-ratio: 1;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  opacity: 0.45;
+}
+.pal-grid .sw.used {
+  opacity: 1;
+}
+.pal-grid .sw.on {
+  outline: 2px solid #fff;
+  outline-offset: -2px;
+  opacity: 1;
+}
+.pal-pick {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.pal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* ---------- plugins ---------- */
+.plugin-list {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 50vh;
+  overflow: auto;
+}
+.plugin-code {
+  max-height: 240px;
+  overflow: auto;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  padding: 8px;
+  font-size: 12px;
+  white-space: pre-wrap;
+}
+.plugin-list .bad {
+  color: var(--hit);
+}
+select.tools-menu {
+  max-width: 140px;
+}

@@ -42,14 +42,22 @@ export const api = {
   /** Returns the backup path, or null when nothing changed or the file is new. */
   writeText: (root: string, rel: string, text: string, encoding: string) =>
     invoke<string | null>("write_text", { root, rel, text, encoding }),
+  /** Binary save with backup; returns the backup path or null. */
+  writeBytes: (root: string, rel: string, data: Uint8Array) => invoke<string | null>("write_bytes", { root, rel, data: Array.from(data) }),
   readBytes: (path: string) => invoke<ArrayBuffer>("read_bytes", { path }),
   guessEngine: (root: string) => invoke<string | null>("guess_engine", { root }),
   findEngines: (root: string) => invoke<string[]>("find_engines", { root }),
   play: (root: string, engine: string) => invoke<number>("play", { root, engine }),
+  /** Close the engine started by play (true if one was running). */
+  stopEngine: () => invoke<boolean>("stop_engine", {}),
+  /** Modified times (ms) of module files, null where missing. */
+  statFiles: (root: string, rels: string[]) => invoke<(number | null)[]>("stat_files", { root, rels }),
   packModule: (root: string, out: string) => invoke<{ files: number; bytes: number }>("pack_module", { root, out }),
   listPak: (path: string) => invoke<PakEntry[]>("list_pak", { path }),
   unpackPak: (path: string, dest: string) => invoke<number>("unpack_pak", { path, dest }),
   exportRelease: (root: string, engine: string, dest: string, name: string) => invoke<Release>("export_release", { root, engine, dest, name }),
   copyFile: (root: string, from: string, to: string) => invoke<void>("copy_file", { root, from, to }),
   reveal: (path: string) => invoke<void>("reveal", { path }),
+  /** Plugin scripts in <module>/.openbor-editor/plugins. */
+  listPlugins: (root: string) => invoke<{ file: string; code: string }[]>("list_plugins", { root }),
 };

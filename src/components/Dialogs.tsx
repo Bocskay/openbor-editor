@@ -759,3 +759,75 @@ export function ReleaseDialog({
     </Modal>
   );
 }
+
+/** Plugins in this module, and whether they are trusted to run. */
+export function PluginsDialog({
+  files,
+  trusted,
+  loaded,
+  errors,
+  onTrust,
+  onUntrust,
+  onReload,
+  onExample,
+  onReveal,
+  onClose,
+}: {
+  files: { file: string; code: string }[];
+  trusted: boolean;
+  loaded: { plugin: string; title: string }[];
+  errors: { plugin: string; message: string }[];
+  onTrust: () => void;
+  onUntrust: () => void;
+  onReload: () => void;
+  onExample: () => void;
+  onReveal: () => void;
+  onClose: () => void;
+}) {
+  const [peek, setPeek] = useState<string | null>(null);
+  return (
+    <Modal title="Plugins" onClose={onClose} wide>
+      <p className="modal-note">
+        Plugins are JavaScript files in <code>.openbor-editor/plugins/</code> inside this module. They add entries to the Tools menu and can read and write your
+        module's files, so only trust code you wrote or have read.
+      </p>
+      {files.length ? (
+        <ul className="plugin-list">
+          {files.map((f) => {
+            const name = f.file.replace(/\.js$/i, "");
+            const cmds = loaded.filter((c) => c.plugin === name);
+            const err = errors.find((e) => e.plugin === name);
+            return (
+              <li key={f.file}>
+                <b>{f.file}</b>{" "}
+                <button className="link" onClick={() => setPeek(peek === f.file ? null : f.file)}>
+                  {peek === f.file ? "hide code" : "view code"}
+                </button>
+                <div className="muted small">
+                  {err ? <span className="bad">Failed: {err.message}</span> : trusted ? (cmds.length ? cmds.map((c) => c.title).join(" · ") : "Loaded (no menu entries).") : "Not running."}
+                </div>
+                {peek === f.file && <pre className="plugin-code">{f.code}</pre>}
+              </li>
+            );
+          })}
+        </ul>
+      ) : (
+        <p className="muted">No plugins yet. Create the example to see how one works.</p>
+      )}
+      {files.length > 0 && !trusted && <div className="modal-note bad">These plugins are not running. Trust them to load them; any later change to the code asks again.</div>}
+      <div className="modal-buttons">
+        <button onClick={onExample}>Create example plugin</button>
+        <button onClick={onReveal}>Show folder</button>
+        <span className="spacer" />
+        {trusted && files.length > 0 && <button onClick={onUntrust}>Stop trusting</button>}
+        <button onClick={onReload}>Reload</button>
+        {!trusted && files.length > 0 && (
+          <button className="primary" onClick={onTrust}>
+            Trust and run
+          </button>
+        )}
+        <button onClick={onClose}>Close</button>
+      </div>
+    </Modal>
+  );
+}

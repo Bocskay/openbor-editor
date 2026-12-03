@@ -5,6 +5,7 @@
  * The command lists come from the engine source (see scripts/extract-commands.mjs).
  */
 import { findIncludes } from "./script";
+import { fixLine } from "./migrate";
 import schema from "./schema/engine-commands.json";
 import { TextDoc } from "./text";
 import { scanCommands } from "./scan";
@@ -21,9 +22,11 @@ export interface Problem {
   severity: Severity;
   message: string;
   code: "unknown-command" | "missing-file" | "script-error";
+  /** A one-click 4.0 fix exists (see migrate.ts). */
+  fixable?: boolean;
 }
 
-export type FileKind = "entity" | "models" | "levelorder" | "level" | "other";
+export type FileKind = "entity" | "models" | "levelorder" | "level" | "scene" | "select" | "other";
 
 const LISTS: Partial<Record<FileKind, Set<string>>> = {
   entity: new Set(schema.lists.model),
@@ -61,6 +64,7 @@ export function checkDoc(kind: FileKind, rel: string, doc: TextDoc, index: FileI
         endCol: t0.end,
         severity: "warning",
         code: "unknown-command",
+        fixable: !!fixLine(doc.lines[c.line].text, c.line),
         message:
           `OpenBOR 4.0 doesn't recognise "${t0.value}". ` +
           (hint ? hint : "It may come from an older engine version, or be a typo. The engine will skip this line."),
@@ -103,7 +107,14 @@ export function classifyFiles(
   mark("data/levels.txt", "levelorder");
   if (models)
     for (const c of scanCommands(models)) if ((c.command === "load" || c.command === "know") && c.args[1]) mark(c.args[1], "entity");
-  if (levels) for (const c of scanCommands(levels)) if (c.command === "file" && c.args[0]) mark(c.args[0], "level");
+  // Cutscenes: everything in data/scenes (the engine also plays logo/intro/howto by name).
+  for (const f of index.files) if (/^data\/scenes\/[^/]+\.txt$/i.test(f)) kinds.set(f, "scene");
+  if (levels)
+    for (const c of scanCommands(levels)) {
+      if (c.command === "file" && c.args[0]) mark(c.args[0], "level");
+      if (c.command === "scene" && c.args[0]) mark(c.args[0], "scene");
+      if (c.command === "select" && c.args[0]) mark(c.args[0], "select");
+    }
   return kinds;
 }
 

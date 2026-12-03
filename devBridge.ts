@@ -102,6 +102,21 @@ const commands: Record<string, (a: any) => unknown> = {
     writeFileSync(target, bytes);
     return backup;
   },
+  write_bytes: ({ root, rel, data }) => {
+    const target = join(root, rel);
+    const bytes = Buffer.from(data as number[]);
+    let backup = null;
+    if (existsSync(target)) {
+      if (readFileSync(target).equals(bytes)) return null;
+      const dest = join(root, ".openbor-editor", "backups", new Date().toISOString().replace(/[:.]/g, "-"), rel);
+      mkdirSync(dirname(dest), { recursive: true });
+      copyFileSync(target, dest);
+      backup = dest;
+    }
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, bytes);
+    return backup;
+  },
   find_engines: ({ root }) => {
     const out: string[] = [];
     const scan = (d: string, depth: number) => {
@@ -154,6 +169,16 @@ const commands: Record<string, (a: any) => unknown> = {
     return null;
   },
   reveal: () => null,
+  stop_engine: () => false,
+  list_plugins: ({ root }) => {
+    const dir = join(root, ".openbor-editor", "plugins");
+    if (!existsSync(dir)) return [];
+    return readdirSync(dir)
+      .filter((n) => /\.js$/i.test(n))
+      .sort()
+      .map((file) => ({ file, code: readFileSync(join(dir, file), "utf8") }));
+  },
+  stat_files: ({ root, rels }) => (rels as string[]).map((r) => (existsSync(join(root, r)) ? statSync(join(root, r)).mtimeMs : null)),
   guess_engine: ({ root }) => {
     let d = root;
     for (;;) {

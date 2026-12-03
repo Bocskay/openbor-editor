@@ -44,33 +44,6 @@ Other commands:
 9. **Save** (Ctrl+S). **▶ Play** (F5) saves, then runs the engine with the module
    folder as its working folder. When you close the game, its log opens at the
    bottom; click a line that names a file to jump to it.
-
-## Problems and older mods
-
-The editor supports older 3.x mods and warns about anything OpenBOR 4.0 may not handle.
-When a module opens, every entity, level and levels.txt file is checked:
-
-- **Commands 4.0 doesn't recognise** (warning). Usually from 3.x mods or typos. Known
-  replacements get a hint, e.g. `counterframe` → `counterrange`, `dot` → `attack.damage.recursive.*`.
-- **Missing files** (error): any `data/...` path that isn't in the module.
-
-Problems show in the **⚠ Problems** panel (click one to jump to the line), as badges in the
-entity list and as squiggles in the Text view. The command lists come from the engine source:
-run `node scripts/extract-commands.mjs` after updating `downloads/engine-source`.
-
-The **Engine** menu lists every OpenBOR.exe found next to the module and under
-`downloads/engine`, so a 3.x build can be used for mods that need it.
-
-## How it keeps your files safe
-
-- The parser keeps every line exactly as written. Untouched files save back byte
-  for byte, and an edit only changes the lines it has to.
-- In OpenBOR a property (offset, delay, bbox, attack) carries over to the
-  following frames. When you change one frame, the editor adds a line before the
-  next frame to keep that frame's old value, so only the frame you edited changes.
-- Every save first copies the old file to
-  `<module>/.openbor-editor/backups/<date_time>/`, then replaces the file in one step.
-- The file's encoding (UTF-8, UTF-8 with BOM, or legacy 8-bit) is kept.
 10. **Stages.** Open a file in `data/levels` to get the stage view. Tools:
     **Select** (V) moves and reshapes things, **Wall** (W), **Hole** (H) and
     **Basemap** (B) draw a shape (drag its corner squares to slant it),
@@ -102,6 +75,60 @@ The **Engine** menu lists every OpenBOR.exe found next to the module and under
     players get. **Unpack .pak…** extracts any game's `.pak` into a new folder
     and opens it, for learning from other mods. Packs use the classic format
     every engine version reads.
+15. **Scenes and select screens.** Open a file in `data/scenes` (or a scene
+    from the levels.txt view) for a step list: **+ Animation** (an animated
+    GIF placed on a screen-sized preview), **+ Music**, **+ Silence**, ↑ ↓ ✕,
+    and the skip options. **▶ Preview** plays the steps using each GIF's own
+    timing. Select screen files get a background, music, and tick boxes for
+    which players can be chosen.
+16. **Colours.** An entity's **Colours** tab shows a sprite in every colour
+    set (`alternatepal` images and legacy `remap` lines). Click a colour in
+    the sprite or the swatches to pick it (Shift+click for more, e.g. every
+    shade of a shirt), then change it or shift hue, saturation and lightness.
+    **Save as new colour set** writes `<name>_palN` next to the sprites and adds
+    the `alternatepal` line; only the palette bytes change, never the pixels.
+17. **Fix for 4.0.** Problems for old commands with a known replacement get a
+    **Fix** button, and **Fix all for 4.0** rewrites them across the module
+    (`counterframe` → `counterrange`, `dot` → `attack.damage.recursive.*`).
+    Fixes are unsaved and undoable until you save.
+18. **Live reload.** Open files that change on disk (edited in another
+    program) reload by themselves unless you have unsaved edits there, in
+    which case you get a warning. Images and the file list refresh when you
+    come back to the editor window. OpenBOR only reads files at startup, so
+    **Restart on save** closes the running game and starts it again each time
+    you save; **■ Stop** closes it.
+19. **Plugins.** JavaScript files in `<module>/.openbor-editor/plugins/` add
+    commands to the **Tools** menu and can react to open, save and play.
+    **Tools > Plugins…** creates a commented example. Plugins can read and
+    write module files, so they only run after you trust them, and any change
+    to their code asks again.
+
+## Problems and older mods
+
+The editor supports older 3.x mods and warns about anything OpenBOR 4.0 may not handle.
+When a module opens, every entity, level and levels.txt file is checked:
+
+- **Commands 4.0 doesn't recognise** (warning). Usually from 3.x mods or typos. Known
+  replacements get a hint, e.g. `counterframe` → `counterrange`, `dot` → `attack.damage.recursive.*`.
+- **Missing files** (error): any `data/...` path that isn't in the module.
+
+Problems show in the **⚠ Problems** panel (click one to jump to the line), as badges in the
+entity list and as squiggles in the Text view. The command lists come from the engine source:
+run `node scripts/extract-commands.mjs` after updating `downloads/engine-source`.
+
+The **Engine** menu lists every OpenBOR.exe found next to the module and under
+`downloads/engine`, so a 3.x build can be used for mods that need it.
+
+## How it keeps your files safe
+
+- The parser keeps every line exactly as written. Untouched files save back byte
+  for byte, and an edit only changes the lines it has to.
+- In OpenBOR a property (offset, delay, bbox, attack) carries over to the
+  following frames. When you change one frame, the editor adds a line before the
+  next frame to keep that frame's old value, so only the frame you edited changes.
+- Every save first copies the old file to
+  `<module>/.openbor-editor/backups/<date_time>/`, then replaces the file in one step.
+- The file's encoding (UTF-8, UTF-8 with BOM, or legacy 8-bit) is kept.
 
 ## Layout
 
@@ -112,6 +139,10 @@ The **Engine** menu lists every OpenBOR.exe found next to the module and under
 | `src/core/models.ts` | `models.txt` reader |
 | `src/core/level.ts` | Stage model: layers, walls, holes, basemaps, spawn entries |
 | `src/core/levelOrder.ts` | `levels.txt` sets and HUD positions |
+| `src/core/scene.ts` | Cutscene and select screen files |
+| `src/core/indexed.ts` | GIF/PNG palette decoding and palette swaps |
+| `src/core/migrate.ts` | One-click fixes for 3.x commands |
+| `src/plugins.ts` | Plugin loader and the `editor` API plugins get |
 | `src/core/script.ts` | Script hooks, starter code, includes, engine script errors |
 | `src/core/schema/script-api.json` | Engine script API, from `scripts/extract-script-api.mjs` |
 | `src-tauri/src/pak.rs` | `.pak` pack/unpack and release folders |
@@ -128,4 +159,7 @@ The **Engine** menu lists every OpenBOR.exe found next to the module and under
   and `branch` steps in `levels.txt` are edited in Text view.
 - Scripts: no step debugger, and function help covers the common functions only
   (the rest autocomplete by name).
-- Palettes and remaps, scenes and select screens, live reload (Phase 4).
+- Colours: palette edits apply to the whole palette file; drawing new pixels
+  needs an image editor. Legacy `remap` sets are shown, and saved as new
+  `alternatepal` images.
+- Scenes: `video` steps and select screen `load` lines are edited in Text view.

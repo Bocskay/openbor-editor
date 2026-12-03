@@ -12,10 +12,14 @@ import { AnimCanvas, Tool } from "./components/AnimCanvas";
 import { Inspector } from "./components/Inspector";
 import { ModelsTable } from "./components/ModelsTable";
 import { TextEditor } from "./components/TextEditor";
-import { NameDialog, ImagePicker, NewEntityDialog, NewEntityResult, NewStageDialog, NewStageResult, NewScriptDialog, NewScriptResult, ScriptTarget, ReleaseDialog } from "./components/Dialogs";
+import { NameDialog, ImagePicker, NewEntityDialog, NewEntityResult, NewStageDialog, NewStageResult, NewScriptDialog, NewScriptResult, ScriptTarget, ReleaseDialog, PluginsDialog } from "./components/Dialogs";
+import { loadPlugins, emitPlugins, pluginsHash, LoadedPlugins, PluginFile, PluginEvent, EXAMPLE_PLUGIN } from "./plugins";
 import { hooksFor, scriptStub, libraryStub, findHook, setEntityHook, setLevelHook, hookLines, parseScriptErrors } from "./core/script";
 import { scanCommands } from "./core/scan";
+import { findFixes, applyFixes } from "./core/migrate";
 import { LevelOrderView } from "./components/LevelOrderView";
+import { SceneView, SelectView } from "./components/SceneView";
+import { PaletteView } from "./components/PaletteView";
 import { parseLevelOrder, addStage, zAt, newStageText, LevelSet } from "./core/levelOrder";
 import { newEntityText } from "./core/newEntity";
 import { LevelView, EntityPreview } from "./components/LevelView";
@@ -35,6 +39,16 @@ interface OpenDoc {
 
 const LS_LAST = "openbor-editor.lastProject";
 const LS_ENGINE = "openbor-editor.engine";
+const LS_RESTART = "openbor-editor.restartOnSave";
+/** Module folder -> hash of the plugin code the user trusted there. */
+const LS_PLUGINS = "openbor-editor.trustedPlugins";
+const trustedPlugins = (): Record<string, string> => {
+  try {
+    return JSON.parse(lsGet(LS_PLUGINS) ?? "{}");
+  } catch {
+    return {};
+  }
+};
 
 function lsGet(k: string) {
   try {
@@ -75,13 +89,21 @@ export default function App() {
   const [frameIdx, setFrameIdx] = useState(0);
   const [tool, setTool] = useState<Tool>("offset");
   const [zoom, setZoom] = useState(2);
-  const [view, setView] = useState<"visual" | "text">("visual");
+  const [view, setView] = useState<"visual" | "text" | "colours">("visual");
   const [onionOn, setOnionOn] = useState(true);
   const [playing, setPlaying] = useState(false);
   const [filter, setFilter] = useState("");
   const [status, setStatus] = useState("Open a module folder to start.");
   const [engine, setEngine] = useState(lsGet(LS_ENGINE) ?? "");
   const [running, setRunning] = useState(false);
+  const [restartOnSave, setRestartOnSave] = useState(lsGet(LS_RESTART) === "1");
+  /** Bumped when files may have changed outside the editor, so images reload. */
+  const [assetsVer, setAssetsVer] = useState(0);
+  const restartRef = useRef(false);
+  const engineRef = useRef(engine);
+  engineRef.current = engine;
+  /** Last seen modified time of each open file, to spot edits made by other programs. */
+  const mtimes = useRef(new Map<string, number | null>());
   const [log, setLog] = useState<string | null>(null);
   const [reveal, setReveal] = useState<{ line: number; nonce: number } | null>(null);
   const [sprite, setSprite] = useState<Sprite | null>(null);
@@ -94,6 +116,7 @@ export default function App() {
   const [levelsDoc, setLevelsDoc] = useState<TextDoc | null>(null);
   const [videoDoc, setVideoDoc] = useState<TextDoc | null>(null);
   /** Script file (module-relative, lower case) -> the hooks that run it. */
+  const [playerNames, setPlayerNames] = useState<string[]>([]);
   const [scriptUses, setScriptUses] = useState<Record<string, { hook: string; by: string; where: "entity" | "level" }[]>>({});
 
   const logRootRef = useRef<string | null>(null);
@@ -107,7 +130,7 @@ export default function App() {
   const dirty = (d: OpenDoc) => serialize(d.doc) !== d.savedText;
   const anyDirty = Object.values(docs).some(dirty);
   const odKind = od ? kindOf(kinds, od.rel) : "other";
-  const hasVisual = !!entity?.anims.length || odKind === "models" || odKind === "entity" || odKind === "level" || odKind === "levelorder";
+  const hasVisual = !!entity?.anims.length || odKind === "models" || odKind === "entity" || odKind === "level" || odKind === "levelorder" || odKind === "scene" || odKind === "select";
   const modelsRel = useMemo(() => resolveRef(index, "data/models.txt").path, [index]);
   // Keep the sidebar's entity list in step with edits to models.txt.
   const modelsDocLive = modelsRel ? docs[modelsRel]?.doc : undefined;
@@ -147,6 +170,7 @@ export default function App() {
       clearSpriteCache();
       setRoot(r);
       setIndex(idx);
+      mtimes.current.clear();
       setDocs({});
       setCurrent(null);
       setLog(null);
@@ -162,13 +186,16 @@ export default function App() {
       setStatus(`Checking ${k.size} files…`);
       const found: Record<string, Problem[]> = {};
       const uses: Record<string, { hook: string; by: string; where: "entity" | "level" }[]> = {};
+      const players: string[] = [];
       for (const [rel, kind] of k) {
         try {
           const d = (await readDoc(rel))!;
           const ps = checkDoc(kind, rel, d, idx);
           if (ps.length) found[rel] = ps;
           if (kind === "entity" || kind === "level") {
-            const cmds = kind === "entity" ? parseEntity(d).header.commands : scanCommands(d);
+            const ent = kind === "entity" ? parseEntity(d) : null;
+            if (ent?.header.type?.toLowerCase() === "player" && ent.header.name) players.push(ent.header.name);
+            const cmds = ent ? ent.header.commands : scanCommands(d);
             for (const u of hookLines(cmds)) {
               const sr = resolveRef(idx, u.path).path?.toLowerCase();
               if (sr) (uses[sr] ??= []).push({ hook: u.hook, by: rel, where: kind });
@@ -180,6 +207,7 @@ export default function App() {
       }
       setProblems(found);
       setScriptUses(uses);
+      setPlayerNames(players);
       if (!lsGet(LS_ENGINE)) {
         const g = await api.guessEngine(r);
         if (g) {
@@ -224,6 +252,7 @@ export default function App() {
       setAnimIdx(0);
       setFrameIdx(0);
       setPlaying(false);
+      emitPlugin("open", rel);
       if (line) {
         setView("text");
         setReveal({ line, nonce: Date.now() });
@@ -292,7 +321,12 @@ export default function App() {
         if (b) backups.push(b);
         setDocs((all) => ({ ...all, [d.rel]: { ...all[d.rel], savedText: text } }));
       }
-      if (list.length) setStatus(`Saved ${list.map((d) => d.rel).join(", ")}. Previous version kept in .openbor-editor/backups.`);
+      if (list.length) {
+        setStatus(`Saved ${list.map((d) => d.rel).join(", ")}. Previous version kept in .openbor-editor/backups.`);
+        const st = await api.statFiles(root, list.map((d) => d.rel)).catch(() => null);
+        st?.forEach((t, i) => mtimes.current.set(list[i].rel, t));
+        for (const d of list) emitPlugin("save", d.rel);
+      }
       return true;
     } catch (e) {
       setStatus(`Save failed: ${e}`);
@@ -304,6 +338,17 @@ export default function App() {
   useEffect(() => {
     if (!inTauri) return;
     const un = listen<{ code: number | null }>("engine-exited", async (e) => {
+      if (restartRef.current && root) {
+        // Restart on save: start again with the saved files.
+        restartRef.current = false;
+        try {
+          await api.play(root, engineRef.current);
+          setStatus("Game restarted with your changes.");
+          return;
+        } catch (err) {
+          setStatus(String(err));
+        }
+      }
       setRunning(false);
       if (!root) return;
       // A release test writes its log in the release folder.
@@ -339,7 +384,7 @@ export default function App() {
   }, [root]);
 
   const play = async () => {
-    if (!root) return;
+    if (!root || running) return;
     if (!engine) {
       setStatus("Set the engine path (OpenBOR.exe) first.");
       return;
@@ -348,6 +393,7 @@ export default function App() {
     try {
       await api.play(root, engine);
       setRunning(true);
+      emitPlugin("play", undefined);
       const unknown = allProblems.filter((p) => p.code === "unknown-command").length;
       setStatus(
         unknown
@@ -357,6 +403,210 @@ export default function App() {
     } catch (e) {
       setStatus(String(e));
     }
+  };
+
+  /** Save, then restart the running game if "Restart on save" is on. */
+  const saveFromUser = async () => {
+    const changed = Object.values(docs).some(dirty);
+    if (!(await saveAll())) return;
+    if (changed && running && restartOnSave && !logRootRef.current) {
+      restartRef.current = true;
+      setStatus("Saved. Restarting the game with your changes…");
+      if (!(await api.stopEngine().catch(() => false))) restartRef.current = false;
+    }
+  };
+  const stopGame = () => {
+    restartRef.current = false;
+    api.stopEngine().catch((e) => setStatus(String(e)));
+  };
+
+  // ---------- plugins ----------
+  const [pluginFiles, setPluginFiles] = useState<PluginFile[]>([]);
+  const [plugins, setPlugins] = useState<LoadedPlugins | null>(null);
+  const pluginsRef = useRef<LoadedPlugins | null>(null);
+  pluginsRef.current = plugins;
+  const currentRef = useRef(current);
+  currentRef.current = current;
+  const onTextChangeRef = useRef(onTextChange);
+  onTextChangeRef.current = onTextChange;
+  const openFileRef = useRef<(rel: string, line?: number) => void>(() => {});
+  openFileRef.current = openFile;
+  function emitPlugin(event: PluginEvent, rel: string | undefined) {
+    emitPlugins(pluginsRef.current, event, rel, setStatus);
+  }
+  const reloadPlugins = useCallback(
+    async (trust?: boolean) => {
+      if (!root) return;
+      const list = await api.listPlugins(root).catch(() => [] as PluginFile[]);
+      setPluginFiles(list);
+      const all = trustedPlugins();
+      if (trust === true) all[root] = pluginsHash(list);
+      if (trust === false) delete all[root];
+      if (trust !== undefined) lsSet(LS_PLUGINS, JSON.stringify(all));
+      if (!list.length || all[root] !== pluginsHash(list)) {
+        setPlugins(null);
+        if (list.length && trust === undefined) setStatus(`This module has ${list.length} plugin${list.length > 1 ? "s" : ""} that ${list.length > 1 ? "aren't" : "isn't"} trusted yet (Tools > Plugins…).`);
+        return;
+      }
+      const host = {
+        root,
+        files: () => indexRef.current.files.slice(),
+        readText: async (rel: string) => {
+          const o = docsRef.current[rel];
+          return o ? serialize(o.doc) : (await api.readText(joinPath(root, rel))).text;
+        },
+        writeText: async (rel: string, text: string) => {
+          if (/(^|\/)\.\.(\/|$)/.test(rel) || /^[a-z]:|^\//i.test(rel)) throw new Error(`${rel} is outside the module.`);
+          await api.writeText(root, rel, text, docsRef.current[rel]?.encoding ?? "utf8");
+        },
+        current: () => {
+          const c = currentRef.current;
+          const o = c ? docsRef.current[c] : null;
+          return o ? { rel: o.rel, text: serialize(o.doc) } : null;
+        },
+        setText: (text: string) => onTextChangeRef.current(String(text)),
+        openFile: (rel: string, line?: number) => openFileRef.current(rel, line),
+        status: (m: string) => setStatus(String(m)),
+      };
+      const loaded = await loadPlugins(list, host);
+      setPlugins(loaded);
+      setStatus(
+        loaded.errors.length
+          ? `Plugin problem: ${loaded.errors.map((e) => `${e.plugin}: ${e.message}`).join("; ")}`
+          : `Loaded ${list.length} plugin${list.length > 1 ? "s" : ""} (${loaded.commands.length} command${loaded.commands.length === 1 ? "" : "s"} in Tools).`,
+      );
+    },
+    [root],
+  );
+  useEffect(() => {
+    setPlugins(null);
+    setPluginFiles([]);
+    reloadPlugins();
+  }, [reloadPlugins]);
+  const runPluginCommand = async (i: number) => {
+    const c = plugins?.commands[i];
+    if (!c) return;
+    try {
+      await c.run();
+    } catch (e) {
+      setStatus(`Plugin ${c.plugin}: ${e instanceof Error ? e.message : e}`);
+    }
+  };
+  const openPlugins = () => {
+    if (!root) return;
+    const show = (files: PluginFile[], loaded: LoadedPlugins | null) =>
+      setDialog(
+        <PluginsDialog
+          files={files}
+          trusted={trustedPlugins()[root] === pluginsHash(files)}
+          loaded={loaded?.commands ?? []}
+          errors={loaded?.errors ?? []}
+          onTrust={() => reloadPlugins(true).then(refresh)}
+          onUntrust={() => reloadPlugins(false).then(refresh)}
+          onReload={() => reloadPlugins().then(refresh)}
+          onExample={async () => {
+            const rel = ".openbor-editor/plugins/example.js";
+            if (files.some((f) => f.file.toLowerCase() === "example.js")) return setStatus("example.js already exists.");
+            await api.writeText(root, rel, EXAMPLE_PLUGIN, "utf8");
+            await reloadPlugins();
+            refresh();
+          }}
+          onReveal={() => api.reveal(joinPath(root, ".openbor-editor/plugins")).catch(() => api.reveal(joinPath(root, ".openbor-editor")).catch((e) => setStatus(String(e))))}
+          onClose={closeDialog}
+        />,
+      );
+    // Re-read after each action so the dialog shows the new state.
+    const refresh = async () => {
+      const files = await api.listPlugins(root).catch(() => [] as PluginFile[]);
+      show(files, pluginsRef.current);
+    };
+    show(pluginFiles, plugins);
+  };
+
+  // ---------- live reload ----------
+  // Files edited in other programs (a text editor, an image editor) while the
+  // editor is open: reload open files that have no unsaved edits, and warn
+  // about ones that do. Images and the file list refresh when the window
+  // regains focus.
+  const docsRef = useRef(docs);
+  docsRef.current = docs;
+  useEffect(() => {
+    if (!root) return;
+    let busy = false;
+    let warned = new Set<string>();
+    const check = async (refocus: boolean) => {
+      if (busy) return;
+      busy = true;
+      try {
+        const open = Object.values(docsRef.current);
+        const st = open.length ? await api.statFiles(root, open.map((d) => d.rel)) : [];
+        const reloaded: string[] = [];
+        for (let i = 0; i < open.length; i++) {
+          const o = open[i];
+          const before = mtimes.current.get(o.rel);
+          mtimes.current.set(o.rel, st[i]);
+          if (before === undefined || st[i] == null || st[i] === before) continue;
+          const t = await api.readText(joinPath(root, o.rel));
+          if (t.text === o.savedText) continue;
+          if (serialize(o.doc) !== o.savedText) {
+            if (!warned.has(o.rel)) setStatus(`${o.rel} was changed by another program, but you have unsaved edits here. Saving will replace the other version.`);
+            warned.add(o.rel);
+            continue;
+          }
+          reloaded.push(o.rel);
+          setDocs((d) => {
+            const c = d[o.rel];
+            if (!c || serialize(c.doc) !== c.savedText) return d;
+            return { ...d, [o.rel]: { ...c, doc: parseText(t.text), savedText: t.text, encoding: t.encoding, past: [...c.past.slice(-199), c.doc], future: [] } };
+          });
+        }
+        if (reloaded.length) setStatus(`Reloaded ${reloaded.join(", ")} (changed outside the editor). Undo goes back to the previous text.`);
+        if (refocus) {
+          warned = new Set();
+          const files = await api.listFiles(root);
+          if (files.join("|") !== indexRef.current.files.join("|")) setIndex(buildIndex(files));
+          clearSpriteCache();
+          previewCache.current.clear();
+          setAssetsVer((v) => v + 1);
+        }
+      } catch {
+        /* folder briefly unavailable: try again next time */
+      } finally {
+        busy = false;
+      }
+    };
+    const t = setInterval(() => check(false), 2000);
+    const onFocus = () => check(true);
+    window.addEventListener("focus", onFocus);
+    return () => {
+      clearInterval(t);
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [root]);
+
+  // ---------- 4.0 migration ----------
+  /** Apply one-click 4.0 fixes to files (or one line of one file). Unsaved, undoable. */
+  const fixFiles = async (rels: string[], onlyLine?: number) => {
+    if (!root) return;
+    let n = 0;
+    const next: Record<string, OpenDoc> = {};
+    for (const rel of rels) {
+      const o = docs[rel] ?? (await api.readText(joinPath(root, rel)).then((t) => ({ rel, doc: parseText(t.text), encoding: t.encoding, savedText: t.text, past: [], future: [] }) as OpenDoc));
+      const fx = findFixes(o.doc).filter((f) => onlyLine === undefined || f.line === onlyLine);
+      if (!fx.length) continue;
+      n += fx.length;
+      const doc = applyFixes(o.doc, fx);
+      next[rel] = { ...o, doc, past: [...o.past.slice(-199), o.doc], future: [] };
+      const ps = checkDoc(kindOf(kinds, rel), rel, doc, index);
+      setProblems((all) => {
+        const c = { ...all };
+        if (ps.length) c[rel] = ps;
+        else delete c[rel];
+        return c;
+      });
+    }
+    setDocs((d) => ({ ...d, ...next }));
+    setStatus(`Updated ${n} line${n === 1 ? "" : "s"} in ${Object.keys(next).length} file${Object.keys(next).length === 1 ? "" : "s"} to OpenBOR 4.0 commands. Save to keep them; test in game, since timing can differ.`);
   };
 
   // ---------- release and pak tools ----------
@@ -452,7 +702,7 @@ export default function App() {
     return () => {
       live = false;
     };
-  }, [frame?.path, prevFrame?.path, onionOn, absFor]);
+  }, [frame?.path, prevFrame?.path, onionOn, absFor, assetsVer]);
 
   // Preview playback using each frame's delay (centiseconds) and the anim's loop.
   useEffect(() => {
@@ -816,7 +1066,7 @@ export default function App() {
     const inField = (e.target as HTMLElement)?.closest?.("input, select, textarea, .monaco-editor, .modal");
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
       e.preventDefault();
-      saveAll();
+      saveFromUser();
       return;
     }
     if (e.key === "F5") {
@@ -868,7 +1118,7 @@ export default function App() {
         <button onClick={unpackPak} title="Extract a game's .pak into a folder and open it">
           Unpack .pak…
         </button>
-        <button onClick={saveAll} disabled={!anyDirty} title="Ctrl+S">
+        <button onClick={saveFromUser} disabled={!anyDirty} title="Ctrl+S">
           Save{anyDirty ? " •" : ""}
         </button>
         <button onClick={undo} disabled={!od?.past.length} title="Ctrl+Z">
@@ -877,6 +1127,25 @@ export default function App() {
         <button onClick={redo} disabled={!od?.future.length} title="Ctrl+Y">
           Redo
         </button>
+        <select
+          className="tools-menu"
+          value=""
+          disabled={!root}
+          onChange={(e) => {
+            const v = e.target.value;
+            if (v === "__plugins") openPlugins();
+            else if (v) runPluginCommand(+v);
+          }}
+          title="Plugin commands"
+        >
+          <option value="">Tools{plugins?.commands.length ? ` (${plugins.commands.length})` : ""}</option>
+          {plugins?.commands.map((c, i) => (
+            <option key={i} value={i}>
+              {c.title}
+            </option>
+          ))}
+          <option value="__plugins">Plugins…</option>
+        </select>
         <span className="spacer" />
         <select
           className="engine"
@@ -909,9 +1178,26 @@ export default function App() {
         <button onClick={openRelease} disabled={!root || running} title="Pack the game into a .pak and build a folder you can share">
           Release…
         </button>
-        <button className="play" onClick={play} disabled={!root || running} title="F5: saves, then runs the engine on this module">
-          {running ? "Running…" : "▶ Play"}
-        </button>
+        <label className="check small" title="When you save while the game is running, close it and start it again so it picks up the changes (OpenBOR only reads files at startup)">
+          <input
+            type="checkbox"
+            checked={restartOnSave}
+            onChange={(e) => {
+              setRestartOnSave(e.target.checked);
+              lsSet(LS_RESTART, e.target.checked ? "1" : "0");
+            }}
+          />{" "}
+          Restart on save
+        </label>
+        {running ? (
+          <button className="play" onClick={stopGame} title="Close the game">
+            ■ Stop
+          </button>
+        ) : (
+          <button className="play" onClick={play} disabled={!root} title="F5: saves, then runs the engine on this module">
+            ▶ Play
+          </button>
+        )}
       </header>
 
       <div className="main">
@@ -1069,13 +1355,31 @@ export default function App() {
                   <button className={view === "visual" ? "on" : ""} onClick={() => setView("visual")} disabled={!hasVisual}>
                     Visual
                   </button>
+                  {odKind === "entity" && entity && (
+                    <button className={view === "colours" ? "on" : ""} onClick={() => setView("colours")} title="Palettes and alternate colour sets">
+                      Colours
+                    </button>
+                  )}
                   <button className={view === "text" ? "on" : ""} onClick={() => setView("text")}>
                     Text
                   </button>
                 </div>
               </div>
 
-              {view === "visual" && odKind === "levelorder" ? (
+              {view === "colours" && odKind === "entity" && entity && root ? (
+                <PaletteView
+                  key={od.rel}
+                  doc={od.doc}
+                  entity={entity}
+                  onApply={applyDoc}
+                  resolve={(p) => resolveRef(index, p).path}
+                  root={root}
+                  previewPath={frame?.path ?? entity.anims.find((a) => a.name.toLowerCase() === "idle")?.frames[0]?.path ?? entity.anims[0]?.frames[0]?.path ?? null}
+                  files={index.files}
+                  onStatus={setStatus}
+                  onFileWritten={(rel) => setIndex((ix) => (ix.files.includes(rel) ? ix : buildIndex([...ix.files, rel])))}
+                />
+              ) : view === "visual" && odKind === "levelorder" ? (
                 <LevelOrderView
                   doc={od.doc}
                   onApply={applyDoc}
@@ -1103,6 +1407,18 @@ export default function App() {
                   }}
                   onOpenLine={openLine}
                 />
+              ) : view === "visual" && (odKind === "scene" || odKind === "select") ? (
+                (() => {
+                  const common = {
+                    doc: od.doc,
+                    onApply: applyDoc,
+                    files: index.files,
+                    screen,
+                    absFor: levelAbs,
+                    pickImage: (title: string, dir: string, then: (rel: string) => void) => pickImages(title, false, ([p]) => then(p), dir),
+                  };
+                  return odKind === "scene" ? <SceneView key={od.rel} {...common} /> : <SelectView key={od.rel} {...common} players={playerNames} />;
+                })()
               ) : view === "visual" && odKind === "models" ? (
                 <ModelsTable doc={od.doc} index={index} onApply={applyDoc} onOpen={openFile} />
               ) : view === "visual" && odKind === "entity" && !entity?.anims.length ? (
@@ -1212,6 +1528,11 @@ export default function App() {
             <strong>Problems</strong>
             <small>Commands OpenBOR 4.0 doesn't recognise, and missing files. Click one to open it.</small>
             <span className="spacer" />
+            {allProblems.some((p) => p.fixable) && (
+              <button onClick={() => fixFiles([...new Set(allProblems.filter((p) => p.fixable).map((p) => p.file))])} title="Rewrite old commands as their OpenBOR 4.0 equivalents (unsaved; Ctrl+Z per file)">
+                Fix all for 4.0 ({allProblems.filter((p) => p.fixable).length})
+              </button>
+            )}
             <button onClick={() => setShowProblems(false)}>Close</button>
           </div>
           <pre>
@@ -1219,6 +1540,17 @@ export default function App() {
             {allProblems.map((p, i) => (
               <div key={i} className={`link ${p.severity === "error" ? "bad" : "warn"}`} onClick={() => openFile(p.file, p.line + 1)}>
                 {p.severity === "error" ? "✖" : "⚠"} {p.file}:{p.line + 1} {p.message}
+                {p.fixable && (
+                  <button
+                    className="link fix"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      fixFiles([p.file], p.line);
+                    }}
+                  >
+                    Fix
+                  </button>
+                )}
               </div>
             ))}
           </pre>
