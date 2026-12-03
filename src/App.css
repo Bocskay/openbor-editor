@@ -1457,8 +1457,39 @@ select.tools-menu {
   border: 2px solid var(--line);
   border-radius: 10px;
 }
+.nw-style {
+  position: relative;
+  cursor: pointer;
+  user-select: none;
+  transition: border-color 0.1s, background 0.1s, transform 0.1s;
+}
+.nw-style:hover:not(.on) {
+  border-color: #6b7385;
+  background: var(--panel-2);
+}
 .nw-style.on {
   border-color: var(--accent);
+  background: var(--panel-2);
+}
+.nw-style.on::after {
+  content: "✓ Selected";
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  font-size: 12px;
+  color: var(--accent);
+}
+/* Pictures inside clickable cards must not catch the mouse (dragging an image swallows the click). */
+.nw-style *,
+.gb-card *,
+.gb-tile *,
+.start-big * {
+  pointer-events: none;
+}
+.nw-fig,
+.gb-pic canvas {
+  -webkit-user-drag: none;
+  user-select: none;
 }
 .nw-style b {
   font-size: 16px;
