@@ -1647,3 +1647,281 @@ select.tools-menu {
 .nw-summary ul {
   line-height: 1.8;
 }
+
+/* ---------- select screen editor ---------- */
+.ss-view {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.ss-view .tools .on,
+.ss-side .pick-row button.on {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.ss-pick {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ss-body {
+  flex: 1;
+  display: flex;
+  gap: 14px;
+  padding: 10px 14px;
+  overflow: auto;
+  min-height: 0;
+  align-items: flex-start;
+}
+.ss-left {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.ss-preview-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.ss-slot-ctl {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 6px;
+  border: 1px solid var(--line);
+  border-left-width: 3px;
+  border-radius: 4px;
+  background: var(--panel);
+  font-size: 12px;
+}
+.ss-slot-ctl.on {
+  background: var(--panel-2);
+}
+.ss-slot-ctl button {
+  padding: 0 5px;
+}
+.ss-slot-name {
+  min-width: 70px;
+  text-align: center;
+}
+.ss-screen {
+  position: relative;
+  flex: none;
+  overflow: hidden;
+  background: #000;
+  outline: 1px solid var(--line);
+  touch-action: none;
+  user-select: none;
+}
+.ss-bg {
+  position: absolute;
+  left: 0;
+  top: 0;
+  image-rendering: pixelated;
+  pointer-events: none;
+}
+.ss-nobg {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  font-size: 12px;
+}
+.ss-char,
+.ss-hudicon {
+  position: absolute;
+  image-rendering: pixelated;
+  pointer-events: none;
+}
+.ss-char.on {
+  outline: 1px dashed;
+}
+.ss-grab {
+  position: absolute;
+  cursor: move;
+}
+.ss-anchor {
+  position: absolute;
+  width: 11px;
+  height: 11px;
+  margin: -5px 0 0 -5px;
+  border: 2px solid;
+  border-radius: 50%;
+  cursor: move;
+  z-index: 3;
+  background: #0008;
+}
+.ss-anchor span {
+  position: absolute;
+  left: 12px;
+  top: -4px;
+  font-size: 10px;
+  font-weight: 700;
+  text-shadow: 0 1px 2px #000;
+  pointer-events: none;
+}
+.ss-text {
+  position: absolute;
+  z-index: 2;
+  font-family: "Consolas", "Courier New", monospace;
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+  color: #fff;
+  text-shadow: 1px 1px 0 #000;
+  border: 1px dashed transparent;
+  cursor: move;
+}
+.ss-text:hover,
+.ss-text.on {
+  border-color: inherit;
+}
+.ss-text.ready {
+  color: #fde047;
+}
+.ss-note {
+  max-width: 760px;
+  font-size: 12px;
+}
+.ss-side {
+  width: 360px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.ss-side section {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  padding: 8px 10px;
+}
+.ss-side h4 {
+  margin: 0 0 6px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ss-side .small,
+.ss-left .small {
+  font-size: 11px;
+}
+.ss-roster {
+  list-style: none;
+  margin: 4px 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.ss-roster li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px;
+  border-radius: 3px;
+  font-size: 12px;
+}
+.ss-roster li:hover {
+  background: var(--panel-2);
+}
+.ss-roster li.off .ss-cname {
+  opacity: 0.45;
+}
+.ss-roster button {
+  padding: 0 5px;
+}
+.ss-cname {
+  cursor: pointer;
+}
+.ss-icon {
+  image-rendering: pixelated;
+  flex: none;
+}
+.ss-icon.none {
+  display: inline-block;
+  border: 1px dashed var(--line);
+}
+.ss-tag {
+  font-size: 10px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: #3b3214;
+  color: var(--accent);
+}
+.ss-tag.dim {
+  background: var(--panel-2);
+  color: var(--muted);
+}
+.ss-tag.v4 {
+  background: #172554;
+  color: #93c5fd;
+}
+.ss-start {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+}
+.ss-nums label {
+  grid-template-columns: 90px 1fr;
+}
+.warn-text {
+  color: #fbbf24;
+  font-size: 11px;
+}
+.ss-issues {
+  max-width: 760px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  padding: 6px 10px;
+  font-size: 12px;
+}
+.ss-issues-head {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.ss-issues ul {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.ss-issues li {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+}
+.ss-issues li.error .ss-sev {
+  color: var(--hit);
+}
+.ss-issues li.warning .ss-sev {
+  color: #fbbf24;
+}
+.ss-issues li.info .ss-sev {
+  color: #93c5fd;
+}
+.ss-issues .fix {
+  margin-left: auto;
+  padding: 0 6px;
+  font-size: 11px;
+  flex: none;
+}
+.ss-missing {
+  position: absolute;
+  border: 1px dashed;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  font-size: 14px;
+  cursor: move;
+  background: #0006;
+}

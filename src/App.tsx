@@ -18,7 +18,10 @@ import { hooksFor, scriptStub, libraryStub, findHook, setEntityHook, setLevelHoo
 import { scanCommands } from "./core/scan";
 import { findFixes, applyFixes } from "./core/migrate";
 import { LevelOrderView } from "./components/LevelOrderView";
-import { SceneView, SelectView } from "./components/SceneView";
+import { SceneView } from "./components/SceneView";
+import { SelectScreenEditor } from "./components/SelectScreenEditor";
+import * as SelS from "./core/selectScreen";
+import { newSelectText } from "./core/scene";
 import { PaletteView } from "./components/PaletteView";
 import { parseLevelOrder, addStage, zAt, newStageText, LevelSet } from "./core/levelOrder";
 import { newEntityText } from "./core/newEntity";
@@ -121,9 +124,13 @@ export default function App() {
   const [levelsDoc, setLevelsDoc] = useState<TextDoc | null>(null);
   const [videoDoc, setVideoDoc] = useState<TextDoc | null>(null);
   /** Script file (module-relative, lower case) -> the hooks that run it. */
-  const [playerNames, setPlayerNames] = useState<string[]>([]);
   /** Game Builder section shown when no file is open (and the one "Back" returns to). */
   const [page, setPage] = useState<SectionId>("home");
+  /** Select file shown on the Select screens page (null = the engine's default screen). */
+  const [selScreen, setSelScreen] = useState<string | null>(null);
+  /** Files the Select Screen editor changed, newest last, for its undo/redo. */
+  const multiUndo = useRef<string[]>([]);
+  const multiRedo = useRef<string[]>([]);
   const [entityInfos, setEntityInfos] = useState<Record<string, EntityInfo>>({});
   const [levelInfos, setLevelInfos] = useState<Record<string, LevelInfo>>({});
   const [scriptUses, setScriptUses] = useState<Record<string, { hook: string; by: string; where: "entity" | "level" }[]>>({});
@@ -202,7 +209,6 @@ export default function App() {
       setStatus(`Checking ${k.size} files…`);
       const found: Record<string, Problem[]> = {};
       const uses: Record<string, { hook: string; by: string; where: "entity" | "level" }[]> = {};
-      const players: string[] = [];
       const eInfo: Record<string, EntityInfo> = {};
       const lInfo: Record<string, LevelInfo> = {};
       for (const [rel, kind] of k) {
@@ -214,7 +220,6 @@ export default function App() {
           if (kind === "level") lInfo[rel] = levelInfo(d);
           if (kind === "entity" || kind === "level") {
             const ent = kind === "entity" ? parseEntity(d) : null;
-            if (ent?.header.type?.toLowerCase() === "player" && ent.header.name) players.push(ent.header.name);
             const cmds = ent ? ent.header.commands : scanCommands(d);
             for (const u of hookLines(cmds)) {
               const sr = resolveRef(idx, u.path).path?.toLowerCase();
@@ -230,7 +235,6 @@ export default function App() {
       setLevelInfos(lInfo);
       setPage("home");
       setScriptUses(uses);
-      setPlayerNames(players);
       if (!lsGet(LS_ENGINE)) {
         const g = await api.guessEngine(r);
         if (g) {
@@ -346,6 +350,60 @@ export default function App() {
       return { ...d, [current]: { ...o, doc: o.future[0], past: [...o.past, o.doc], future: o.future.slice(1) } };
     });
   }, [current]);
+
+  /** Apply an edit to any module file (loaded into docs first), with undo in that file. */
+  const applyTo = useCallback((rel: string, doc: TextDoc) => {
+    setDocs((d) => {
+      const o = d[rel];
+      if (!o || o.doc === doc) return d;
+      return { ...d, [rel]: { ...o, doc, past: [...o.past.slice(-199), o.doc], future: [] } };
+    });
+    multiUndo.current = [...multiUndo.current.slice(-199), rel];
+    multiRedo.current = [];
+  }, []);
+  const stepRel = useCallback((rel: string, back: boolean) => {
+    setDocs((d) => {
+      const o = d[rel];
+      if (!o) return d;
+      if (back) return o.past.length ? { ...d, [rel]: { ...o, doc: o.past[o.past.length - 1], past: o.past.slice(0, -1), future: [o.doc, ...o.future] } } : d;
+      return o.future.length ? { ...d, [rel]: { ...o, doc: o.future[0], past: [...o.past, o.doc], future: o.future.slice(1) } } : d;
+    });
+  }, []);
+  const multiUndoStep = useCallback(() => {
+    const rel = multiUndo.current.pop();
+    if (!rel) return;
+    multiRedo.current.push(rel);
+    stepRel(rel, true);
+  }, [stepRel]);
+  const multiRedoStep = useCallback(() => {
+    const rel = multiRedo.current.pop();
+    if (!rel) return;
+    multiUndo.current.push(rel);
+    stepRel(rel, false);
+  }, [stepRel]);
+  /** Make sure files are loaded into docs (unchanged), so editors can show and edit them. */
+  const ensureDocs = useCallback(
+    async (rels: (string | null)[]) => {
+      if (!root) return;
+      const want = rels.filter((r): r is string => !!r && !docs[r]);
+      if (!want.length) return;
+      const add: Record<string, OpenDoc> = {};
+      for (const rel of want) {
+        try {
+          const t = await api.readText(joinPath(root, rel));
+          add[rel] = { rel, doc: parseText(t.text), encoding: t.encoding, savedText: t.text, past: [], future: [] };
+        } catch {
+          /* missing file: the editor shows what it can */
+        }
+      }
+      setDocs((d) => {
+        const n = { ...d };
+        for (const [k, v] of Object.entries(add)) if (!n[k]) n[k] = v;
+        return n;
+      });
+    },
+    [root, docs],
+  );
 
   const onTextChange = useCallback(
     (text: string) => {
@@ -1273,6 +1331,88 @@ export default function App() {
       />,
     );
 
+  // ---------- select screens ----------
+  const selectEditorOn = !!root && ((!od && page === "select") || (!!od && odKind === "select" && view === "visual"));
+  const selectRel = od && odKind === "select" ? od.rel : selScreen;
+  useEffect(() => {
+    if (selectEditorOn) ensureDocs([levelsRel, modelsRel, selectRel]);
+  }, [selectEditorOn, levelsRel, modelsRel, selectRel, ensureDocs]);
+  // A screen that no longer exists (e.g. after reopening) falls back to the default one.
+  useEffect(() => {
+    if (selScreen && !index.files.includes(selScreen)) setSelScreen(null);
+  }, [index, selScreen]);
+
+  const newSelectScreen = (setLine: number | null) => {
+    const taken = index.files.filter((f) => /^data\/.+\.txt$/i.test(f)).map((r) => r.replace(/^.*\//, "").replace(/\.txt$/i, ""));
+    setDialog(
+      <NameDialog
+        title={setLine !== null ? "New select screen (used at the start of the current game mode)" : "New select screen"}
+        initial="select1"
+        taken={taken}
+        okLabel="Create"
+        onClose={closeDialog}
+        onOk={async (name) => {
+          if (!root) return;
+          const rel = `data/select/${name.toLowerCase()}.txt`;
+          const ref = (r: string | null) => (r ? "data/" + r.slice(5) : undefined);
+          const text = newSelectText({
+            background: ref(SelS.findImage(index.files, "data/bgs/select")),
+            music: ref(SelS.findMusic(index.files, "data/music/menu")),
+            players: [],
+          });
+          const add: Record<string, OpenDoc> = { [rel]: { rel, doc: parseText(text), encoding: "utf8", savedText: "", past: [], future: [] } };
+          let used = "";
+          if (setLine !== null && levelsRel) {
+            const lo = await loadOpenDoc(levelsRel);
+            const order = parseLevelOrder(lo.doc);
+            const mode = SelS.modeRules(order).find((m) => m.set.line === setLine);
+            if (mode) {
+              const ndoc = SelS.setStartScreen(lo.doc, order, mode, "data/" + rel.slice(5));
+              add[levelsRel] = { ...lo, doc: ndoc, past: [...lo.past.slice(-199), lo.doc], future: [] };
+              multiUndo.current.push(levelsRel);
+              used = ` and set it as the first screen of ${mode.set.name}`;
+            }
+          }
+          setDocs((d) => ({ ...d, ...add }));
+          setIndex((ix) => buildIndex([...ix.files, rel]));
+          setKinds((k) => new Map(k).set(rel, "select"));
+          if (od) openFile(rel);
+          else setSelScreen(rel);
+          setStatus(`Created ${rel}${used}. Save to write it.`);
+        }}
+      />,
+    );
+  };
+
+  const selectEditor = (fixed: boolean) => (
+    <SelectScreenEditor
+      key={selectRel ?? "default"}
+      screenRel={selectRel}
+      fixed={fixed}
+      onPickScreen={(rel) => (od ? rel && openFile(rel) : setSelScreen(rel))}
+      selectFiles={builder.selects}
+      selDoc={selectRel ? (docs[selectRel]?.doc ?? null) : null}
+      levels={levelsRel ? (docs[levelsRel]?.doc ?? levelsDoc) : null}
+      levelsRel={levelsRel}
+      modelsDoc={modelsRel ? (docs[modelsRel]?.doc ?? null) : null}
+      models={models}
+      modelsRel={modelsRel}
+      apply={applyTo}
+      undo={multiUndoStep}
+      redo={multiRedoStep}
+      canUndo={multiUndo.current.length > 0}
+      files={index.files}
+      screen={screen}
+      resolve={(p) => resolveRef(index, p).path}
+      absFor={levelAbs}
+      readDoc={readDocRel}
+      pickImage={(title, dir, then) => pickImages(title, false, ([p]) => then(p), dir)}
+      onNewSelectFile={newSelectScreen}
+      openText={(rel) => (openFile(rel), setView("text"))}
+      openFile={(rel) => (openFile(rel), setView("visual"))}
+    />
+  );
+
   const filesPage = (
     <div className="files-page">
       <input className="filter" placeholder="Filter…" value={filter} onChange={(e) => setFilter(e.target.value)} />
@@ -1487,7 +1627,8 @@ export default function App() {
               onForget={forgetRecent}
             />
           )}
-          {!od && root && (
+          {!od && root && page === "select" && selectEditor(false)}
+          {!od && root && page !== "select" && (
             <GameBuilder
               section={page}
               go={setPage}
@@ -1651,7 +1792,7 @@ export default function App() {
                     absFor: levelAbs,
                     pickImage: (title: string, dir: string, then: (rel: string) => void) => pickImages(title, false, ([p]) => then(p), dir),
                   };
-                  return odKind === "scene" ? <SceneView key={od.rel} {...common} /> : <SelectView key={od.rel} {...common} players={playerNames} />;
+                  return odKind === "scene" ? <SceneView key={od.rel} {...common} /> : selectEditor(true);
                 })()
               ) : view === "visual" && odKind === "models" ? (
                 <ModelsTable doc={od.doc} index={index} onApply={applyDoc} onOpen={openFile} />

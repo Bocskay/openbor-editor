@@ -109,29 +109,60 @@ steps (a player, enemies, a level in a game mode, a boss, no problems).
     players get. **Unpack .pak…** extracts any game's `.pak` into a new folder
     and opens it, for learning from other mods. Packs use the classic format
     every engine version reads.
-15. **Scenes and select screens.** Open a file in `data/scenes` (or a scene
+15. **Scenes.** Open a file in `data/scenes` (or a scene
     from the levels.txt view) for a step list: **+ Animation** (an animated
     GIF placed on a screen-sized preview), **+ Music**, **+ Silence**, ↑ ↓ ✕,
     and the skip options. **▶ Preview** plays the steps using each GIF's own
-    timing. Select screen files get a background, music, and tick boxes for
-    which players can be chosen.
-16. **Colours.** An entity's **Colours** tab shows a sprite in every colour
+    timing. Select screens have their own editor (next item).
+16. **Select screens.** The **Select screens** section shows the player
+    select screen as players see it: the background, each player's character
+    standing where the engine puts it (its `waiting` pose, facing the way
+    `spdirection` says), the name, "Select Hero", "Press Start" and "Ready!"
+    text, and the HUD icon. The screen picker switches between the engine's
+    default screen (`data/bgs/select`, menu music, every player) and each
+    select file; **+ New select screen** makes one and can make it the first
+    screen of a game mode (`skipselect` + `select`).
+    - Drag a character or a piece of text to move it (`p{n}smenu`,
+      `p{n}namej` in levels.txt), or type exact numbers in the player panel.
+      Positions and text are shared by every select screen. The first move
+      writes all players' positions, so the others stay where the engine had
+      them.
+    - The bar above the preview lets you join players, cycle ◀ ▶ through
+      the characters they could pick, mark them ready, and preview the screen
+      after the game is beaten (unlock background, secret players).
+    - **Who can be picked** lists players in cycle order (models.txt order,
+      ↑ ↓ change it) with tick boxes for `allowselect`. Ticking a `know`
+      player adds the `load` line it needs. Tags show `know`, `secret`, no
+      `waiting` pose, colour sets, and 4.0-only `selectin`/`selectout`.
+    - **Game mode** sets players (1-4), "no same character", "different
+      colour for the same character" (`nosame`), `ifcomplete`, and which
+      screen the mode starts with. **Whole game** sets colour select
+      (`colourselect`) and separate continues (`noshare`).
+    - **Checks** catch what makes the engine stop or behave oddly: names in
+      `allowselect` that aren't in models.txt or aren't loaded, several
+      `allowselect` lines (only the last counts), loads after `allowselect`,
+      `noshare 0` / `unlockbg 0` (which still turn the option on), and
+      `p2smenu` without `p1smenu`. 3.x differences are tagged: 3.x skips
+      `selectin`/`selectout` and doesn't read `left`/`right` in
+      `spdirection` (the editor always writes 0/1). Most have a **Fix**.
+    - Undo/Redo (Ctrl+Z / Ctrl+Y) in this editor covers all three files.
+17. **Colours.** An entity's **Colours** tab shows a sprite in every colour
     set (`alternatepal` images and legacy `remap` lines). Click a colour in
     the sprite or the swatches to pick it (Shift+click for more, e.g. every
     shade of a shirt), then change it or shift hue, saturation and lightness.
     **Save as new colour set** writes `<name>_palN` next to the sprites and adds
     the `alternatepal` line; only the palette bytes change, never the pixels.
-17. **Fix for 4.0.** Problems for old commands with a known replacement get a
+18. **Fix for 4.0.** Problems for old commands with a known replacement get a
     **Fix** button, and **Fix all for 4.0** rewrites them across the module
     (`counterframe` → `counterrange`, `dot` → `attack.damage.recursive.*`).
     Fixes are unsaved and undoable until you save.
-18. **Live reload.** Open files that change on disk (edited in another
+19. **Live reload.** Open files that change on disk (edited in another
     program) reload by themselves unless you have unsaved edits there, in
     which case you get a warning. Images and the file list refresh when you
     come back to the editor window. OpenBOR only reads files at startup, so
     **Restart on save** closes the running game and starts it again each time
     you save; **■ Stop** closes it.
-19. **Plugins.** JavaScript files in `<module>/.openbor-editor/plugins/` add
+20. **Plugins.** JavaScript files in `<module>/.openbor-editor/plugins/` add
     commands to the **Tools** menu and can react to open, save and play.
     **Tools > Plugins…** creates a commented example. Plugins can read and
     write module files, so they only run after you trust them, and any change
