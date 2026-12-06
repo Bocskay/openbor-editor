@@ -29,8 +29,9 @@ The start screen offers **New game**, **Open game** and your recent games.
 **New game** is a wizard for people who know how they want their game to play
 but not how OpenBOR works:
 
-1. **Style:** beat 'em up (walk up, down, left and right), side-scroller (left
-   and right only) or one-on-one fighter (single-screen arenas against rivals).
+1. **Style:** beat 'em up (walk up, down, left and right) or side-scroller
+   (left and right only). The one-on-one fighter style is still in the code
+   but no longer offered here.
 2. **Name and folder:** pick an empty folder (or one to make the game in). The
    starter template (an `openbor_template_*` folder under `downloads/samples`
    next to the engine) supplies menus, fonts, sounds, the title screen and

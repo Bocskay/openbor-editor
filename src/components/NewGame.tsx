@@ -353,7 +353,7 @@ export function NewGameWizard({
           <>
             <p>What kind of game do you want to make?</p>
             <div className="nw-styles">
-              {STYLES.map((s) => (
+              {STYLES.filter((s) => !s.hidden).map((s) => (
                 <button key={s.id} className={`nw-style ${style === s.id ? "on" : ""}`} onClick={() => chooseStyle(s.id)}>
                   <span className="nw-style-art">
                     {s.id === "fighter" ? (

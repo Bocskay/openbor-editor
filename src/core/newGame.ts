@@ -10,7 +10,8 @@ import { BOSS_MARK } from "./catalog";
 
 export type GameStyle = "beatemup" | "sidescroller" | "fighter";
 
-export const STYLES: { id: GameStyle; title: string; blurb: string; template: RegExp }[] = [
+/** Game styles. `hidden` ones still generate (and are tested) but aren't offered in the wizard. */
+export const STYLES: { id: GameStyle; title: string; blurb: string; template: RegExp; hidden?: boolean }[] = [
   {
     id: "beatemup",
     title: "Beat 'em up",
@@ -28,6 +29,8 @@ export const STYLES: { id: GameStyle; title: string; blurb: string; template: Re
     title: "One-on-one fighter",
     blurb: "Pick a fighter and face rivals one at a time in single-screen arenas, with special moves done by joystick motions.",
     template: /template_2d/i,
+    // Taken out of the New Game wizard at Nathan's request (2026-12-06).
+    hidden: true,
   },
 ];
 
