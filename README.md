@@ -29,8 +29,8 @@ The start screen offers **New game**, **Open game** and your recent games.
 **New game** is a wizard for people who know how they want their game to play
 but not how OpenBOR works:
 
-1. **Style:** beat 'em up (walk up, down, left and right), side-scroller (left
-   and right only) or one-on-one fighter (single-screen arenas against rivals).
+1. **Style:** beat 'em up (walk up, down, left and right) or side-scroller (left
+   and right only).
 2. **Name and folder:** pick an empty folder (or one to make the game in). The
    starter template (an `openbor_template_*` folder under `downloads/samples`
    next to the engine) supplies menus, fonts, sounds, the title screen and
@@ -38,8 +38,8 @@ but not how OpenBOR works:
 3. **Players:** one page per player with name, colour, health, speed, jump,
    combo hits, run, grab and throw, block, and special moves typed as joystick
    motions (`D F A` is down, forward, attack).
-4. **Bosses** (rivals for fighters): name, colour, health and size.
-5. **Levels** (arenas): length, how many of the standard enemy, which boss ends
+4. **Bosses:** name, colour, health and size.
+5. **Levels:** length, how many of the standard enemy, which boss ends
    it, and colours.
 6. **Make the game** writes everything and opens it in the Game Builder.
 
@@ -203,5 +203,4 @@ The **Engine** menu lists every OpenBOR.exe found next to the module and under
   `alternatepal` images.
 - New Game: placeholder art only (no sprite import in the wizard yet: copy
   sprites into the character's folder, then use **Image…** and **+ Frames**).
-  Fighter games use the engine's normal rules (no rounds or versus screen yet).
 - Scenes: `video` steps and select screen `load` lines are edited in Text view.
