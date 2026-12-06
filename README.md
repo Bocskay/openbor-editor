@@ -121,8 +121,9 @@ steps (a player, enemies, a level in a game mode, a boss, no problems).
     `spdirection` says), the name, "Select Hero", "Press Start" and "Ready!"
     text, and the HUD icon. The screen picker switches between the engine's
     default screen (`data/bgs/select`, menu music, every player) and each
-    select file; **+ New select screen** makes one and can make it the first
-    screen of a game mode (`skipselect` + `select`).
+    select file. **+ Add select screen** (highlighted when the game has none)
+    opens a step-by-step wizard: name, which game modes open with it
+    (`skipselect` + `select`), background, music, and who can be picked.
     - Drag a character or a piece of text to move it (`p{n}smenu`,
       `p{n}namej` in levels.txt), or type exact numbers in the player panel.
       Positions and text are shared by every select screen. The first move

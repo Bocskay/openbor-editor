@@ -301,8 +301,8 @@ export function SelectScreenEditor(p: SelectScreenProps) {
             </select>
           </label>
         )}
-        <button onClick={() => p.onNewSelectFile(mode?.set.line ?? null)} title="Make a select file with its own background, music and players">
-          + New select screen
+        <button className={p.selectFiles.length ? "" : "primary"} onClick={() => p.onNewSelectFile(mode?.set.line ?? null)} title="Make a select screen with its own background, music and players">
+          + Add select screen
         </button>
         {p.screenRel && <button onClick={() => p.openText(p.screenRel!)}>Text</button>}
         <button onClick={p.undo} disabled={!p.canUndo} title="Undo (Ctrl+Z)">
@@ -370,6 +370,17 @@ export function SelectScreenEditor(p: SelectScreenProps) {
         </div>
 
         <div className="ss-side">
+          {!p.fixed && !p.selectFiles.length && (
+            <section className="ss-empty">
+              <b>No select screens yet</b>
+              <p className="small">
+                Your game uses OpenBOR's built-in select screen, shown here. Add your own to give it a background, music and a list of players.
+              </p>
+              <button className="primary" onClick={() => p.onNewSelectFile(null)}>
+                + Add a select screen
+              </button>
+            </section>
+          )}
           <section>
             <h4>{p.screenRel ? short(p.screenRel) : "Engine default screen"}</h4>
             <p className="muted small">

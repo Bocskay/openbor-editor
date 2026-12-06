@@ -20,6 +20,7 @@ import { findFixes, applyFixes } from "./core/migrate";
 import { LevelOrderView } from "./components/LevelOrderView";
 import { SceneView } from "./components/SceneView";
 import { SelectScreenEditor } from "./components/SelectScreenEditor";
+import { NewSelectWizard, NewSelectPlayer, NewSelectResult } from "./components/NewSelectWizard";
 import * as SelS from "./core/selectScreen";
 import { newSelectText } from "./core/scene";
 import { PaletteView } from "./components/PaletteView";
@@ -1343,45 +1344,60 @@ export default function App() {
   }, [index, selScreen]);
 
   const newSelectScreen = (setLine: number | null) => {
-    const taken = index.files.filter((f) => /^data\/.+\.txt$/i.test(f)).map((r) => r.replace(/^.*\//, "").replace(/\.txt$/i, ""));
+    const lv = levelsRel ? (docs[levelsRel]?.doc ?? levelsDoc) : levelsDoc;
+    const modes = lv ? SelS.modeRules(parseLevelOrder(lv)) : [];
+    const players: NewSelectPlayer[] = (models?.entries ?? [])
+      .filter((e) => {
+        const r = resolveRef(index, e.path).path;
+        return r && entityInfos[r]?.type === "player";
+      })
+      .map((e) => ({ name: e.name, know: e.mode === "know" }));
     setDialog(
-      <NameDialog
-        title={setLine !== null ? "New select screen (used at the start of the current game mode)" : "New select screen"}
-        initial="select1"
-        taken={taken}
-        okLabel="Create"
+      <NewSelectWizard
+        files={index.files}
+        modes={modes.map((m) => ({ name: m.set.name, line: m.set.line, usesDefault: m.start.kind === "default" }))}
+        players={players}
+        preselect={setLine}
+        defaultBackground={SelS.findImage(index.files, "data/bgs/select")}
+        defaultMusic={SelS.findMusic(index.files, "data/music/menu")}
+        absFor={levelAbs}
         onClose={closeDialog}
-        onOk={async (name) => {
-          if (!root) return;
-          const rel = `data/select/${name.toLowerCase()}.txt`;
-          const ref = (r: string | null) => (r ? "data/" + r.slice(5) : undefined);
-          const text = newSelectText({
-            background: ref(SelS.findImage(index.files, "data/bgs/select")),
-            music: ref(SelS.findMusic(index.files, "data/music/menu")),
-            players: [],
-          });
-          const add: Record<string, OpenDoc> = { [rel]: { rel, doc: parseText(text), encoding: "utf8", savedText: "", past: [], future: [] } };
-          let used = "";
-          if (setLine !== null && levelsRel) {
-            const lo = await loadOpenDoc(levelsRel);
-            const order = parseLevelOrder(lo.doc);
-            const mode = SelS.modeRules(order).find((m) => m.set.line === setLine);
-            if (mode) {
-              const ndoc = SelS.setStartScreen(lo.doc, order, mode, "data/" + rel.slice(5));
-              add[levelsRel] = { ...lo, doc: ndoc, past: [...lo.past.slice(-199), lo.doc], future: [] };
-              multiUndo.current.push(levelsRel);
-              used = ` and set it as the first screen of ${mode.set.name}`;
-            }
-          }
-          setDocs((d) => ({ ...d, ...add }));
-          setIndex((ix) => buildIndex([...ix.files, rel]));
-          setKinds((k) => new Map(k).set(rel, "select"));
-          if (od) openFile(rel);
-          else setSelScreen(rel);
-          setStatus(`Created ${rel}${used}. Save to write it.`);
-        }}
+        onOk={(r) => createSelectScreen(r).then(closeDialog)}
       />,
     );
+  };
+
+  /** Write a new select file and make the chosen game modes open with it (all unsaved, undoable). */
+  const createSelectScreen = async (res: NewSelectResult) => {
+    if (!root) return;
+    // Use the module's own spelling of the data folder (Data/ vs data/ matters off Windows).
+    const top = index.files.find((f) => /^data\//i.test(f))?.split("/")[0] ?? "data";
+    const r = { ...res, rel: top + res.rel.slice(4) };
+    const text = newSelectText({ background: r.background ?? undefined, music: r.music?.path, musicLoop: r.music?.loop, players: r.players ?? [], loads: r.loads });
+    const add: Record<string, OpenDoc> = { [r.rel]: { rel: r.rel, doc: parseText(text), encoding: "utf8", savedText: "", past: [], future: [] } };
+    const usedIn: string[] = [];
+    if (r.modeLines.length && levelsRel) {
+      const lo = await loadOpenDoc(levelsRel);
+      let d = lo.doc;
+      // Bottom-up, so earlier sets' line numbers stay valid while editing later ones.
+      for (const line of [...r.modeLines].sort((x, y) => y - x)) {
+        const order = parseLevelOrder(d);
+        const mode = SelS.modeRules(order).find((m) => m.set.line === line);
+        if (!mode) continue;
+        d = SelS.setStartScreen(d, order, mode, "data/" + r.rel.slice(5));
+        usedIn.push(mode.set.name);
+      }
+      if (d !== lo.doc) {
+        add[levelsRel] = { ...lo, doc: d, past: [...lo.past.slice(-199), lo.doc], future: [] };
+        multiUndo.current.push(levelsRel);
+      }
+    }
+    setDocs((d) => ({ ...d, ...add }));
+    setIndex((ix) => buildIndex([...ix.files, r.rel]));
+    setKinds((k) => new Map(k).set(r.rel, "select"));
+    if (od) openFile(r.rel);
+    else setSelScreen(r.rel);
+    setStatus(`Created ${r.rel}${usedIn.length ? `, opening ${usedIn.reverse().join(", ")}` : ""}. Save to write it.`);
   };
 
   const selectEditor = (fixed: boolean) => (
