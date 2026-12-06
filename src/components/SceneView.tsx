@@ -1,4 +1,4 @@
-/** Cutscene and select screen editors. */
+/** Cutscene editor (select screens: SelectScreenEditor.tsx). */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { TextDoc } from "../core/text";
 import * as S from "../core/scene";
@@ -19,7 +19,7 @@ const asRef = (rel: string) => "data/" + rel.slice(5);
 const short = (p: string) => p.replace(/^.*[\\/]/, "");
 
 /** Animated GIF as an <img>, via a blob URL. */
-function useBlobUrl(abs: string | null, type = "image/gif") {
+export function useBlobUrl(abs: string | null, type = "image/gif") {
   const [url, setUrl] = useState<string | null>(null);
   const [bytes, setBytes] = useState<Uint8Array | null>(null);
   useEffect(() => {
@@ -44,7 +44,7 @@ function useBlobUrl(abs: string | null, type = "image/gif") {
   return { url, bytes };
 }
 
-function MusicField({ files, value, loop, onChange }: { files: string[]; value: string; loop: string; onChange: (path: string | null, loop: string) => void }) {
+export function MusicField({ files, value, loop, onChange }: { files: string[]; value: string; loop: string; onChange: (path: string | null, loop: string) => void }) {
   const music = files.filter((f) => /^data\/.+\.(bor|ogg)$/i.test(f));
   const cur = music.find((f) => asRef(f).toLowerCase() === value.toLowerCase()) ?? "";
   return (
@@ -200,63 +200,4 @@ function StepFields({ doc, st, files, onApply, pickImage }: { doc: TextDoc; st: 
       </div>
     );
   return null;
-}
-
-// ---------- select screen ----------
-
-export function SelectView({ doc, onApply, files, screen, absFor, pickImage, players }: Common & { players: string[] }) {
-  const s = useMemo(() => S.parseSelect(doc), [doc]);
-  const bg = s.background ? absFor(s.background.args[0] ?? "") : null;
-  const { url } = useBlobUrl(bg, /\.png$/i.test(bg ?? "") ? "image/png" : "image/gif");
-  const allowed = s.allow.flatMap((a) => a.names);
-  const lower = new Set(allowed.map((n) => n.toLowerCase()));
-  const all = [...new Set([...players, ...allowed])];
-  const zoom = Math.max(1, Math.min(2, Math.floor(560 / screen.w)));
-  return (
-    <div className="scene-view">
-      <div className="scene-body">
-        <div className="form select-fields">
-          <label>
-            Background
-            <span className="pick-row">
-              <button onClick={() => pickImage("Select screen background", "data/bgs", (rel) => onApply(S.setSelectCommand(doc, s.background, "background", [asRef(rel)])))}>
-                {s.background ? "Change…" : "Pick…"}
-              </button>
-              <span className="muted ellipsis">{s.background?.args[0] ?? "none"}</span>
-            </span>
-          </label>
-          <label>
-            Music
-            <MusicField
-              files={files}
-              value={s.music?.args[0] ?? ""}
-              loop={s.music?.args[1] ?? "1"}
-              onChange={(p, loop) => onApply(S.setSelectCommand(doc, s.music, "music", p ? [p, loop] : null))}
-            />
-          </label>
-          <div className="select-players">
-            <b>Players to choose from</b>
-            <small className="muted"> (none ticked = every player in models.txt)</small>
-            {all.map((n) => (
-              <label key={n} className="check">
-                <input
-                  type="checkbox"
-                  checked={lower.has(n.toLowerCase())}
-                  onChange={(e) => onApply(S.setAllowed(doc, s, e.target.checked ? [...allowed, n] : allowed.filter((x) => x.toLowerCase() !== n.toLowerCase())))}
-                />{" "}
-                {n}
-                {!players.some((p) => p.toLowerCase() === n.toLowerCase()) && <span className="muted"> (not a player)</span>}
-              </label>
-            ))}
-          </div>
-          {s.loads.length > 0 && <p className="muted">Also loads: {s.loads.map((l) => l.name).join(", ")} (edit in Text view).</p>}
-        </div>
-        <div className="scene-stage-col">
-          <div className="scene-screen" style={{ width: screen.w * zoom, height: screen.h * zoom }}>
-            {url && <img src={url} style={{ transform: `scale(${zoom})`, transformOrigin: "0 0" }} alt="" />}
-          </div>
-        </div>
-      </div>
-    </div>
-  );
 }

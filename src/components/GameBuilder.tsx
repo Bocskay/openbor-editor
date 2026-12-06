@@ -320,16 +320,15 @@ export function GameBuilder(p: GameBuilderProps) {
     );
   }
 
-  if (p.section === "scenes" || p.section === "select") {
-    const list = (p.section === "scenes" ? p.scenes : p.selects).filter((x) => x.toLowerCase().includes(f));
+  if (p.section === "scenes") {
+    // (The Select screens section is the Select Screen editor, shown by App.)
+    const list = p.scenes.filter((x) => x.toLowerCase().includes(f));
     return (
       <div className="gb">
         {head(
-          p.section === "scenes" && (
-            <button className="primary" onClick={p.newScene}>
-              + New cutscene
-            </button>
-          ),
+          <button className="primary" onClick={p.newScene}>
+            + New cutscene
+          </button>,
         )}
         <div className="gb-cards">
           {list.map((r) => (
