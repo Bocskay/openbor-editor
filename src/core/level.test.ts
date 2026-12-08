@@ -20,7 +20,7 @@ function levelFiles(): string[] {
   return out;
 }
 
-describe("level model on the sample stages", () => {
+describe.skipIf(!existsSync(SAMPLES))("level model on the sample stages", () => {
   const files = levelFiles();
   it("finds stages", () => expect(files.length).toBeGreaterThan(5));
   it("closes every entry with its own at line, entries don't overlap", () => {
