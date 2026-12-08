@@ -32,7 +32,7 @@ const files = entityFiles()
   .filter(({ doc }) => parseEntity(doc).anims.some((a) => a.frames.length > 1))
   .slice(0, 12);
 
-describe("animation edits keep every other frame unchanged", () => {
+describe.skipIf(!existsSync(TEMPLATES))("animation edits keep every other frame unchanged", () => {
   it("has entity samples", () => expect(files.length).toBeGreaterThan(0));
 
   for (const { p, doc } of files) {

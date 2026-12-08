@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { loadSprite } from "../images";
 import type { NewEntityType } from "../core/newEntity";
 
-function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: React.ReactNode; wide?: boolean }) {
+export function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: React.ReactNode; wide?: boolean }) {
   const back = useRef<HTMLDivElement>(null);
   useEffect(() => {
     // Escape closes only the topmost dialog.

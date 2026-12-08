@@ -96,11 +96,13 @@ export function setAllowed(doc: TextDoc, s: SelectScreen, names: string[]): Text
   return names.length ? insertLine(d, d.lines.length, `allowselect ${names.join(" ")}`) : d;
 }
 
-export function newSelectText(o: { background?: string; music?: string; players: string[]; eol?: string }): string {
+export function newSelectText(o: { background?: string; music?: string; musicLoop?: string; players: string[]; loads?: string[]; eol?: string }): string {
   const eol = o.eol ?? "\r\n";
   return [
-    ...(o.music ? [`music ${o.music} 1`] : []),
+    ...(o.music ? [`music ${o.music} ${o.musicLoop ?? "1"}`] : []),
     ...(o.background ? [`background ${o.background}`] : []),
+    // Loads must come before allowselect.
+    ...(o.loads ?? []).map((n) => `load ${n} 1`),
     ...(o.players.length ? [`allowselect ${o.players.join(" ")}`] : []),
     "",
   ].join(eol);
