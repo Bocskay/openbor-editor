@@ -46,7 +46,7 @@ export function StartScreen({
     <div className="start">
       <div className="start-box">
         <h1>OpenBOR Game Editor</h1>
-        <p className="muted">Make beat 'em ups, side-scrollers and fighting games for the OpenBOR engine.</p>
+        <p className="muted">Make beat 'em ups and side-scrollers for the OpenBOR engine.</p>
         <div className="start-buttons">
           <button className="start-big main" onClick={onNew}>
             <span>✨</span>
@@ -136,7 +136,7 @@ function Count({ label, value, min, max, onChange }: { label: string; value: num
 
 const MOTIONS = "Directions: U up, D down, F forward, B back. Buttons: A attack, J jump, S special. Example: D F A = down, forward, attack.";
 
-function PlayerPage({ p, set, style, names }: { p: PlayerSpec; set: (p: PlayerSpec) => void; style: GameStyle; names: string[] }) {
+function PlayerPage({ p, set, names }: { p: PlayerSpec; set: (p: PlayerSpec) => void; names: string[] }) {
   const np = nameProblem(p.name, names);
   const poses = ["idle", "walk1", "attack1", ...(p.combo > 2 ? ["attack3"] : []), "jump", ...(p.jumpAttack ? ["jumpattack"] : []), ...(p.specials.length ? ["freespecial"] : []), ...(p.block ? ["block"] : []), "pain", "fall"];
   return (
@@ -199,7 +199,7 @@ function PlayerPage({ p, set, style, names }: { p: PlayerSpec; set: (p: PlayerSp
               + Add special move
             </button>
           )}
-          {style !== "fighter" && !p.specials.length && <small className="muted"> Optional in this style.</small>}
+          {!p.specials.length && <small className="muted"> Optional.</small>}
         </div>
       </div>
     </div>
@@ -234,8 +234,7 @@ export function NewGameWizard({
   const [lives, setLives] = useState(3);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const fighter = style === "fighter";
-  const bossWord = fighter ? "rival" : "boss";
+  const bossWord = "boss";
 
   useEffect(() => {
     const start = engine ? engine.replace(/[\\/][^\\/]*$/, "") : ".";
@@ -256,9 +255,9 @@ export function NewGameWizard({
   const chooseStyle = (s: GameStyle) => {
     setStyle(s);
     setPlayers((ps) => ps.map((p, i) => ({ ...defaultPlayer(i, s), name: p.name, hue: p.hue })));
-    const bs = s === "fighter" ? [0, 1, 2].map((i) => defaultBoss(i, s)) : [defaultBoss(0, s)];
+    const bs = [defaultBoss(0, s)];
     setBosses(bs);
-    setLevels(s === "fighter" ? bs.map((b, i) => ({ ...defaultLevel(i, s, b.name), name: `Arena${i + 1}` })) : [defaultLevel(0, s, ""), defaultLevel(1, s, bs[0].name)]);
+    setLevels([defaultLevel(0, s, ""), defaultLevel(1, s, bs[0].name)]);
   };
 
   const dest = folder ? (folderState === "used" ? joinP(folder, name) : folder) : "";
@@ -340,7 +339,7 @@ export function NewGameWizard({
         <ol className="nw-steps">
           {STEPS.map((s, i) => (
             <li key={s} className={i === step ? "on" : i < step ? "done" : ""} onClick={() => i < step && setStep(i)}>
-              {i + 1}. {s === "Bosses" && fighter ? "Rivals" : s === "Levels" && fighter ? "Arenas" : s}
+              {i + 1}. {s}
             </li>
           ))}
         </ol>
@@ -353,17 +352,10 @@ export function NewGameWizard({
           <>
             <p>What kind of game do you want to make?</p>
             <div className="nw-styles">
-              {STYLES.filter((s) => !s.hidden).map((s) => (
+              {STYLES.map((s) => (
                 <button key={s.id} className={`nw-style ${style === s.id ? "on" : ""}`} onClick={() => chooseStyle(s.id)}>
                   <span className="nw-style-art">
-                    {s.id === "fighter" ? (
-                      <>
-                        <Figure pose="attack1" hue={215} height={70} />
-                        <span style={{ transform: "scaleX(-1)", display: "inline-block" }}>
-                          <Figure pose="block" hue={0} height={70} />
-                        </span>
-                      </>
-                    ) : s.id === "sidescroller" ? (
+                    {s.id === "sidescroller" ? (
                       <>
                         <Figure pose="jump" hue={215} height={70} />
                         <Figure pose="run1" hue={215} height={70} />
@@ -445,10 +437,10 @@ export function NewGameWizard({
           <>
             <div className="nw-row">
               <Count
-                label={fighter ? "Fighters to pick from" : "Players"}
+                label="Players"
                 value={players.length}
                 min={1}
-                max={fighter ? 8 : 4}
+                max={4}
                 onChange={(n) => {
                   setPlayers((ps) => (n > ps.length ? [...ps, ...Array.from({ length: n - ps.length }, (_, i) => defaultPlayer(ps.length + i, style))] : ps.slice(0, n)));
                   setCur((c) => Math.min(c, n - 1));
@@ -462,7 +454,7 @@ export function NewGameWizard({
                 ))}
               </div>
             </div>
-            <PlayerPage key={cur} p={players[cur]} style={style} names={allNames} set={(p) => setPlayers((ps) => ps.map((x, i) => (i === cur ? p : x)))} />
+            <PlayerPage key={cur} p={players[cur]} names={allNames} set={(p) => setPlayers((ps) => ps.map((x, i) => (i === cur ? p : x)))} />
           </>
         )}
 
@@ -470,16 +462,14 @@ export function NewGameWizard({
           <>
             <div className="nw-row">
               <Count
-                label={fighter ? "Rivals to fight" : "Bosses"}
+                label="Bosses"
                 value={bosses.length}
-                min={fighter ? 1 : 0}
+                min={0}
                 max={8}
                 onChange={(n) => setBosses((bs) => (n > bs.length ? [...bs, ...Array.from({ length: n - bs.length }, (_, i) => defaultBoss(bs.length + i, style))] : bs.slice(0, n)))}
               />
               <small className="muted">
-                {fighter
-                  ? "Each rival is a computer opponent in an arena. They use the same moves as players."
-                  : "A boss is a big enemy at the end of a level; beating it finishes the level."}
+                A boss is a big enemy at the end of a level; beating it finishes the level.
               </small>
             </div>
             <div className="nw-bosses">
@@ -501,7 +491,7 @@ export function NewGameWizard({
                         Colour <Colours value={b.hue} onChange={(hue) => upd({ hue })} />
                       </label>
                       <Num label="Health" value={b.health} min={50} max={1000} step={10} onChange={(health) => upd({ health })} />
-                      {!fighter && <Num label="Size" value={b.size} min={1} max={2} step={0.1} onChange={(size) => upd({ size })} />}
+                      <Num label="Size" value={b.size} min={1} max={2} step={0.1} onChange={(size) => upd({ size })} />
                     </div>
                   </div>
                 );
@@ -515,21 +505,21 @@ export function NewGameWizard({
           <>
             <div className="nw-row">
               <Count
-                label={fighter ? "Arenas" : "Levels"}
+                label="Levels"
                 value={levels.length}
                 min={1}
                 max={12}
                 onChange={(n) =>
                   setLevels((ls) =>
                     n > ls.length
-                      ? [...ls, ...Array.from({ length: n - ls.length }, (_, i) => ({ ...defaultLevel(ls.length + i, style, bosses[ls.length + i]?.name ?? ""), name: `${fighter ? "Arena" : "Level"}${ls.length + i + 1}` }))]
+                      ? [...ls, ...Array.from({ length: n - ls.length }, (_, i) => ({ ...defaultLevel(ls.length + i, style, bosses[ls.length + i]?.name ?? ""), name: `Level${ls.length + i + 1}` }))]
                       : ls.slice(0, n),
                   )
                 }
               />
               <Num label="Lives" value={lives} min={1} max={9} onChange={setLives} />
             </div>
-            {!fighter && levels.some((l) => l.enemies > 0) && (
+            {levels.some((l) => l.enemies > 0) && (
               <div className="nw-enemy">
                 <Figure hue={enemy.hue} height={60} />
                 <div className="form">
@@ -550,9 +540,9 @@ export function NewGameWizard({
                 <tr>
                   <th>#</th>
                   <th>Name</th>
-                  {!fighter && <th>Length (screens)</th>}
-                  {!fighter && <th>Enemies</th>}
-                  <th>{fighter ? "Rival" : "Boss at the end"}</th>
+                  <th>Length (screens)</th>
+                  <th>Enemies</th>
+                  <th>Boss at the end</th>
                   <th>Colours</th>
                 </tr>
               </thead>
@@ -565,16 +555,12 @@ export function NewGameWizard({
                       <td>
                         <input value={l.name} onChange={(e) => upd({ name: e.target.value.replace(/\s/g, "") })} />
                       </td>
-                      {!fighter && (
-                        <td>
-                          <input type="number" min={1} max={20} value={l.screens} onChange={(e) => upd({ screens: Math.max(1, Math.min(20, +e.target.value || 1)) })} />
-                        </td>
-                      )}
-                      {!fighter && (
-                        <td>
-                          <input type="number" min={0} max={40} value={l.enemies} onChange={(e) => upd({ enemies: Math.max(0, Math.min(40, +e.target.value || 0)) })} />
-                        </td>
-                      )}
+                      <td>
+                        <input type="number" min={1} max={20} value={l.screens} onChange={(e) => upd({ screens: Math.max(1, Math.min(20, +e.target.value || 1)) })} />
+                      </td>
+                      <td>
+                        <input type="number" min={0} max={40} value={l.enemies} onChange={(e) => upd({ enemies: Math.max(0, Math.min(40, +e.target.value || 0)) })} />
+                      </td>
                       <td>
                         <select value={l.boss} onChange={(e) => upd({ boss: e.target.value })}>
                           <option value="">none</option>
@@ -594,7 +580,7 @@ export function NewGameWizard({
               </tbody>
             </table>
             <small className="muted">
-              Each {fighter ? "arena" : "level"} gets a plain placeholder background. Replace it with your own art in the level editor.
+              Each level gets a plain placeholder background. Replace it with your own art in the level editor.
             </small>
           </>
         )}
@@ -606,7 +592,7 @@ export function NewGameWizard({
             </p>
             <ul>
               <li>
-                {players.length} {fighter ? "fighter" : "player"}
+                {players.length} player
                 {players.length > 1 ? "s" : ""}: {players.map((p) => p.name).join(", ")}
               </li>
               <li>
@@ -614,9 +600,9 @@ export function NewGameWizard({
                 {bosses.length === 1 ? "" : "s"}
                 {bosses.length ? `: ${bosses.map((b) => b.name).join(", ")}` : ""}
               </li>
-              {!fighter && levels.some((l) => l.enemies) && <li>Standard enemy: {enemy.name}</li>}
+              {levels.some((l) => l.enemies) && <li>Standard enemy: {enemy.name}</li>}
               <li>
-                {levels.length} {fighter ? "arena" : "level"}
+                {levels.length} level
                 {levels.length > 1 ? "s" : ""} in one game mode: {levels.map((l) => l.name).join(" → ")}
               </li>
               <li>Menus, fonts, sounds and effects from {baseName(template) || "the template"}</li>

@@ -27,7 +27,7 @@ function spec(style: GameStyle): GameSpec {
 }
 
 describe("new game generation", () => {
-  for (const style of ["beatemup", "sidescroller", "fighter"] as GameStyle[]) {
+  for (const style of ["beatemup", "sidescroller"] as GameStyle[]) {
     it(`makes playable files for a ${style}`, async () => {
       const g = generateGame(spec(style));
       const players = g.texts.filter((t) => g.models.find((m) => m.path === t.rel && m.mode === "load"));
@@ -102,7 +102,6 @@ describe.skipIf(!existsSync(TEMPLATES))("new game folders from the templates", (
   const cases: [GameStyle, string][] = [
     ["beatemup", `${TEMPLATES}/openbor_template_default/openbor_template_default`],
     ["sidescroller", `${TEMPLATES}/openbor_template_2D/openbor_template_2D`],
-    ["fighter", `${TEMPLATES}/openbor_template_2D/openbor_template_2D`],
   ];
   for (const [style, tpl] of cases)
     it(`builds a ${style} game folder`, async () => {

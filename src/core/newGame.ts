@@ -8,10 +8,9 @@ import { parseText } from "./text";
 import { parseModels } from "./models";
 import { BOSS_MARK } from "./catalog";
 
-export type GameStyle = "beatemup" | "sidescroller" | "fighter";
+export type GameStyle = "beatemup" | "sidescroller";
 
-/** Game styles. `hidden` ones still generate (and are tested) but aren't offered in the wizard. */
-export const STYLES: { id: GameStyle; title: string; blurb: string; template: RegExp; hidden?: boolean }[] = [
+export const STYLES: { id: GameStyle; title: string; blurb: string; template: RegExp }[] = [
   {
     id: "beatemup",
     title: "Beat 'em up",
@@ -23,14 +22,6 @@ export const STYLES: { id: GameStyle; title: string; blurb: string; template: Re
     title: "Side-scroller",
     blurb: "Run and jump left and right only, like a platform action game. Enemies come from the sides.",
     template: /template_2d/i,
-  },
-  {
-    id: "fighter",
-    title: "One-on-one fighter",
-    blurb: "Pick a fighter and face rivals one at a time in single-screen arenas, with special moves done by joystick motions.",
-    template: /template_2d/i,
-    // Taken out of the New Game wizard at Nathan's request (2026-12-06).
-    hidden: true,
   },
 ];
 
@@ -68,7 +59,7 @@ export interface BossSpec {
 
 export interface LevelSpec {
   name: string;
-  /** Length in screens (fighter arenas are one screen). */
+  /** Length in screens. */
   screens: number;
   enemies: number;
   /** Boss name or "" for none. */
@@ -91,34 +82,28 @@ export interface GameSpec {
 }
 
 export function defaultPlayer(i: number, style: GameStyle): PlayerSpec {
-  const fighter = style === "fighter";
   return {
     name: `Player${i + 1}`,
     hue: [215, 0, 130, 48, 280, 25, 175, -1][i % 8],
-    health: fighter ? 120 : 100,
+    health: 100,
     speed: 10,
     jump: 4,
-    run: style !== "fighter",
+    run: true,
     grab: style === "beatemup",
-    block: fighter,
+    block: false,
     combo: 3,
     jumpAttack: true,
-    special: style !== "fighter",
-    specials: fighter
-      ? [
-          { input: "D F A", name: "Fireball" },
-          { input: "F D F A", name: "Rising strike" },
-        ]
-      : [],
+    special: true,
+    specials: [],
   };
 }
 
-export function defaultBoss(i: number, style: GameStyle): BossSpec {
-  return { name: style === "fighter" ? `Rival${i + 1}` : `Boss${i + 1}`, hue: [0, 280, 25, 130, 48][i % 5], health: style === "fighter" ? 120 : 200 + i * 50, size: style === "fighter" ? 1 : 1.3 };
+export function defaultBoss(i: number, _style: GameStyle): BossSpec {
+  return { name: `Boss${i + 1}`, hue: [0, 280, 25, 130, 48][i % 5], health: 200 + i * 50, size: 1.3 };
 }
 
-export function defaultLevel(i: number, style: GameStyle, boss: string): LevelSpec {
-  return { name: `Level${i + 1}`, screens: style === "fighter" ? 1 : 4, enemies: style === "fighter" ? 0 : 6, boss, hue: [210, 30, 120, 270, 0, 60][i % 6] };
+export function defaultLevel(i: number, _style: GameStyle, boss: string): LevelSpec {
+  return { name: `Level${i + 1}`, screens: 4, enemies: 6, boss, hue: [210, 30, 120, 270, 0, 60][i % 6] };
 }
 
 /** Moves a special can be: joystick words and buttons, for checking typed inputs. */
@@ -189,12 +174,6 @@ function enemyAnims(strong: boolean): AnimDef[] {
   return [...out, ...painAnims()];
 }
 
-/** Rivals in a fighter play like players. */
-function rivalAnims(): AnimDef[] {
-  const p = { ...defaultPlayer(0, "fighter"), grab: false };
-  return playerAnims(p).filter((a) => a.name !== "select");
-}
-
 interface CharOut {
   rel: string;
   text: string;
@@ -239,10 +218,9 @@ export function enemyFiles(e: { name: string; hue: number; health: number }): Ch
   return charFiles({ name: e.name, header: [`name\t${e.name}`, "type\tenemy", `health\t${e.health}`, "speed\t8", "shadow\t3"], anims: enemyAnims(false), hue: e.hue, scale: 1 });
 }
 
-export function bossFiles(b: BossSpec, style: GameStyle): CharOut {
+export function bossFiles(b: BossSpec): CharOut {
   const header = [`name\t${b.name}`, "type\tenemy", BOSS_MARK, `health\t${b.health}`, "speed\t9", "shadow\t3"];
-  if (style === "fighter") header.push("jumpheight\t4", "aggression\t20");
-  return charFiles({ name: b.name, header, anims: style === "fighter" ? rivalAnims() : enemyAnims(true), hue: b.hue, scale: b.size });
+  return charFiles({ name: b.name, header, anims: enemyAnims(true), hue: b.hue, scale: b.size });
 }
 
 // ---------- levels ----------
@@ -260,13 +238,11 @@ export function floorFor(style: GameStyle, screen: { w: number; h: number }) {
 export function levelFiles(l: LevelSpec, spec: GameSpec): { rel: string; text: string; images: { rel: string; bytes: Uint8Array }[] } {
   const { w, h } = spec.screen;
   const { floorY, z } = floorFor(spec.style, spec.screen);
-  const fighter = spec.style === "fighter";
-  const screens = fighter ? 1 : Math.max(1, l.screens);
+  const screens = Math.max(1, l.screens);
   const panelRel = `data/bgs/${l.name.toLowerCase()}/panel.png`;
   const lines: string[] = [];
   if (spec.music) lines.push(`music\t\t${spec.music}`);
   lines.push(`panel\t\t${panelRel}\tnone\tnone`, `order\t\t${"a".repeat(screens)}`);
-  if (fighter) lines.push("settime\t\t99");
   lines.push("", "# Spawns: drag them around in the editor's stage view.");
   const zMid = (i: number) => (z[0] === z[1] ? z[0] : Math.round(z[0] + ((z[1] - z[0]) * ((i * 37) % 100)) / 100));
   const length = screens * w;
@@ -304,7 +280,6 @@ export function newLevelsText(templateLevels: string, spec: GameSpec, levelRels:
   while (globals.length && !globals[globals.length - 1].trim()) globals.pop();
   const { z } = floorFor(spec.style, spec.screen);
   const out = [...globals, "", `set\t${spec.name.replace(/\s+/g, "_")}`, `lives\t${spec.lives}`, `credits\t${spec.credits}`];
-  if (spec.style === "fighter") out.push("maxplayers\t1");
   out.push(`z\t${z.join(" ")}`);
   for (const r of levelRels) out.push(`file\t${r}`);
   return [...out, ""].join(eol);
@@ -329,7 +304,7 @@ export function generateGame(spec: GameSpec): GeneratedGame {
   };
   for (const p of spec.players) add(playerFiles(p), "load", p.name);
   if (spec.levels.some((l) => l.enemies > 0)) add(enemyFiles(spec.enemy), "know", spec.enemy.name);
-  for (const b of spec.bosses) add(bossFiles(b, spec.style), "know", b.name);
+  for (const b of spec.bosses) add(bossFiles(b), "know", b.name);
   const levelRels: string[] = [];
   for (const l of spec.levels) {
     const f = levelFiles(l, spec);
