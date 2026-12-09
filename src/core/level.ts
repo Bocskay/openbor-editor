@@ -15,6 +15,7 @@
  */
 import { TextDoc, tokenize, replaceLine, insertLine, deleteLine, rewriteArgs } from "./text";
 import { scanCommands } from "./scan";
+import { parseVideo, videoSize } from "./video";
 
 export type LayerKind = "background" | "bglayer" | "layer" | "fglayer" | "panel" | "frontpanel";
 
@@ -424,22 +425,7 @@ export function zBoundsFor(levelsDoc: TextDoc, stageRel: string): ZBounds | null
   return null;
 }
 
-const VIDEO_MODES: Record<string, [number, number]> = {
-  "0": [320, 240],
-  "1": [480, 272],
-  "2": [640, 480],
-  "3": [720, 480],
-  "4": [800, 480],
-  "5": [800, 600],
-  "6": [960, 540],
-};
-
 /** Game resolution from data/video.txt (`video 2` or `video 480x272`); 320x240 by default. */
 export function screenSize(videoDoc: TextDoc | null): { w: number; h: number } {
-  const v = videoDoc ? scanCommands(videoDoc).filter((c) => c.command === "video").pop() : undefined;
-  const arg = v?.args[0] ?? "0";
-  const m = /^(\d+)x(\d+)$/i.exec(arg);
-  if (m) return { w: +m[1], h: +m[2] };
-  const [w, h] = VIDEO_MODES[arg] ?? [320, 240];
-  return { w, h };
+  return videoDoc ? videoSize(parseVideo(videoDoc)) : { w: 320, h: 240 };
 }

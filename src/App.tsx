@@ -20,6 +20,7 @@ import { findFixes, applyFixes } from "./core/migrate";
 import { LevelOrderView } from "./components/LevelOrderView";
 import { SceneView } from "./components/SceneView";
 import { SelectScreenEditor } from "./components/SelectScreenEditor";
+import { VideoSettingsView } from "./components/VideoSettingsView";
 import { NewSelectWizard, NewSelectPlayer, NewSelectResult } from "./components/NewSelectWizard";
 import * as SelS from "./core/selectScreen";
 import { newSelectText } from "./core/scene";
@@ -147,7 +148,7 @@ export default function App() {
   const dirty = (d: OpenDoc) => serialize(d.doc) !== d.savedText;
   const anyDirty = Object.values(docs).some(dirty);
   const odKind = od ? kindOf(kinds, od.rel) : "other";
-  const hasVisual = !!entity?.anims.length || odKind === "models" || odKind === "entity" || odKind === "level" || odKind === "levelorder" || odKind === "scene" || odKind === "select";
+  const hasVisual = !!entity?.anims.length || odKind === "models" || odKind === "entity" || odKind === "level" || odKind === "levelorder" || odKind === "scene" || odKind === "select" || odKind === "video";
   const modelsRel = useMemo(() => resolveRef(index, "data/models.txt").path, [index]);
   // Keep the sidebar's entity list in step with edits to models.txt.
   const modelsDocLive = modelsRel ? docs[modelsRel]?.doc : undefined;
@@ -204,7 +205,8 @@ export default function App() {
       const levelsDoc = await readDoc(resolveRef(idx, "data/levels.txt").path);
       setModels(modelsDoc ? parseModels(modelsDoc) : null);
       setLevelsDoc(levelsDoc);
-      setVideoDoc(await readDoc(resolveRef(idx, "data/video.txt").path).catch(() => null));
+      // On Windows and Linux the engine reads data/videopc.txt instead of data/video.txt when it exists.
+      setVideoDoc(await readDoc(resolveRef(idx, "data/videopc.txt").path ?? resolveRef(idx, "data/video.txt").path).catch(() => null));
       const k = classifyFiles(idx, modelsDoc, levelsDoc);
       setKinds(k);
       setStatus(`Checking ${k.size} files…`);
@@ -879,7 +881,10 @@ export default function App() {
     [models, index, root, absFor],
   );
   const levelZ = useMemo(() => (levelsDoc && od && odKind === "level" ? zBoundsFor(levelsDoc, "data/" + od.rel.slice(5)) : null), [levelsDoc, od?.rel, odKind]);
-  const screen = useMemo(() => screenSize(videoDoc), [videoDoc]);
+  const videoRel = useMemo(() => resolveRef(index, "data/videopc.txt").path ?? resolveRef(index, "data/video.txt").path, [index]);
+  // Follow unsaved edits to the video file that the engine reads on PC.
+  const videoDocLive = videoRel ? docs[videoRel]?.doc : undefined;
+  const screen = useMemo(() => screenSize(videoDocLive ?? videoDoc), [videoDocLive, videoDoc]);
   const levelAbs = useCallback((p: string) => absFor(p), [absFor]);
   const openLine = useCallback((line: number) => {
     setView("text");
@@ -1769,6 +1774,22 @@ export default function App() {
                   files={index.files}
                   onStatus={setStatus}
                   onFileWritten={(rel) => setIndex((ix) => (ix.files.includes(rel) ? ix : buildIndex([...ix.files, rel])))}
+                />
+              ) : view === "visual" && odKind === "video" ? (
+                <VideoSettingsView
+                  key={od.rel}
+                  rel={od.rel}
+                  doc={od.doc}
+                  onApply={applyDoc}
+                  files={index.files}
+                  other={(() => {
+                    const pc = resolveRef(index, "data/videopc.txt").path;
+                    const std = resolveRef(index, "data/video.txt").path;
+                    if (!pc || !std) return null;
+                    return od.rel === pc ? { rel: std, active: false } : { rel: pc, active: true };
+                  })()}
+                  openText={(line) => (setView("text"), setReveal({ line, nonce: Date.now() }))}
+                  openFile={(rel) => (openFile(rel), setView("visual"))}
                 />
               ) : view === "visual" && odKind === "levelorder" ? (
                 <LevelOrderView

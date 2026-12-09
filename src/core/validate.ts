@@ -26,7 +26,7 @@ export interface Problem {
   fixable?: boolean;
 }
 
-export type FileKind = "entity" | "models" | "levelorder" | "level" | "scene" | "select" | "other";
+export type FileKind = "entity" | "models" | "levelorder" | "level" | "scene" | "select" | "video" | "other";
 
 const LISTS: Partial<Record<FileKind, Set<string>>> = {
   entity: new Set(schema.lists.model),
@@ -105,6 +105,8 @@ export function classifyFiles(
   };
   mark("data/models.txt", "models");
   mark("data/levels.txt", "levelorder");
+  mark("data/video.txt", "video");
+  mark("data/videopc.txt", "video");
   if (models)
     for (const c of scanCommands(models)) if ((c.command === "load" || c.command === "know") && c.args[1]) mark(c.args[1], "entity");
   // Cutscenes: everything in data/scenes (the engine also plays logo/intro/howto by name).
