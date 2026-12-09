@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "OpenBOR Editor",
-  "version": "0.1.0",
+  "version": "../package.json",
   "identifier": "com.openbor.editor",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -30,6 +30,32 @@
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "publisher": "Nathan Bocskay",
+    "copyright": "Copyright © 2026 Nathan Bocskay",
+    "category": "DeveloperTool",
+    "shortDescription": "Visual editor for OpenBOR game modules",
+    "longDescription": "Create and edit OpenBOR games: characters, levels, select screens, scripts and releases.",
+    "createUpdaterArtifacts": false,
+    "windows": {
+      "certificateThumbprint": null,
+      "digestAlgorithm": "sha256",
+      "timestampUrl": "",
+      "nsis": {
+        "installMode": "currentUser"
+      }
+    },
+    "macOS": {
+      "minimumSystemVersion": "10.15",
+      "signingIdentity": null
+    },
+    "linux": {
+      "deb": {
+        "section": "games"
+      },
+      "rpm": {
+        "release": "1"
+      }
+    }
   }
 }

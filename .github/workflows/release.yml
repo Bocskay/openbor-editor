@@ -1,0 +1,133 @@
+# Builds installers for Windows, macOS and Linux and attaches them to a
+# draft GitHub Release. Start it by pushing a version tag:
+#
+#   1. Set the new version in package.json (tauri.conf.json reads it from there).
+#   2. git commit -am "Release 0.2.0" && git tag v0.2.0 && git push origin main v0.2.0
+#   3. When the run finishes, open the draft under Releases, check it and publish.
+#
+# You can also start it by hand from the Actions tab ("Run workflow"); that
+# uses the version in package.json for the release name.
+#
+# Code signing and the auto-updater are off until you add secrets. See
+# docs/RELEASING.md for which secrets turn each one on.
+
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write # create the draft release and upload installers
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Tests and version check
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: lts/*
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - name: Tag matches package.json version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          pkg="v$(node -p "require('./package.json').version")"
+          if [ "$pkg" != "${GITHUB_REF_NAME}" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match package.json version ($pkg). Bump package.json first."
+            exit 1
+          fi
+
+  build:
+    name: Build (${{ matrix.name }})
+    needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows
+            platform: windows-latest
+            args: ""
+          - name: macOS (Apple Silicon + Intel)
+            platform: macos-latest
+            args: "--target universal-apple-darwin"
+          - name: Linux
+            platform: ubuntu-22.04
+            args: ""
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf xdg-utils rpm
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: lts/*
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          # The universal macOS build needs both Apple targets.
+          targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+
+      - run: npm ci
+
+      # Optional signing. Each variable is only set when its secret exists, so
+      # unsigned builds work today and signing switches on once secrets are added.
+      - name: Load signing secrets (optional)
+        shell: bash
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set_if() { if [ -n "${!1}" ]; then
+            { echo "$1<<__EOF__"; echo "${!1}"; echo "__EOF__"; } >> "$GITHUB_ENV"
+            echo "$1 is set"
+          fi; }
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            for v in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do set_if "$v"; done
+          fi
+          for v in TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD; do set_if "$v"; done
+
+      # Windows signing placeholder: once you have a certificate, see
+      # docs/RELEASING.md ("Windows") for the step to add here.
+
+      - uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v__VERSION__' }}
+          releaseName: "OpenBOR Editor v__VERSION__"
+          releaseBody: |
+            Download the installer for your system below.
+
+            - **Windows:** `.msi` or `-setup.exe`. Unsigned for now, so SmartScreen may warn: choose *More info* then *Run anyway*.
+            - **macOS:** `.dmg` (one build for Apple Silicon and Intel). Unsigned for now: right-click the app and choose *Open* the first time.
+            - **Linux:** `.AppImage` (any distro), `.deb` (Debian/Ubuntu) or `.rpm` (Fedora/openSUSE).
+
+            The editor does not include OpenBOR itself. Point it at your own engine build.
+          releaseDraft: true
+          prerelease: false
+          args: ${{ matrix.args }}
