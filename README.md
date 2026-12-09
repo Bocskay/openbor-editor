@@ -16,11 +16,31 @@ Other commands:
 
 - `npm test` runs the parser tests, including a byte-for-byte round trip over every
   `.txt` file in `G:\OpenBOR\downloads\samples` (the two templates plus four public mods
-  in `samples\test-mods`, text files only, about 2,900 files).
-- `npm run tauri build` makes an installer in `src-tauri\target\release\bundle`.
+  in `samples\test-mods`, text files only, about 2,900 files). Tests that need
+  those samples (or the `projects\template-sandbox` sprites) skip themselves when
+  the folders are missing, so `npm test` also passes on a machine without them,
+  such as a fresh clone or a CI runner.
+- `npm run tauri build` makes an installer in `src-tauri\target\release\bundle`
+  (for the system you run it on only).
 - While `npm run tauri dev` is running, http://localhost:1420 also works in a normal
   browser for quick UI checks (file access goes through `devBridge.ts`; Play is
   only available in the real window).
+
+## Release builds
+
+GitHub Actions builds installers for every system (`.github/workflows/release.yml`):
+
+1. Bump `"version"` in `package.json` (the app version is read from there).
+2. Push a matching tag, e.g. `git tag v0.2.0 && git push origin main v0.2.0`,
+   or run it by hand from **Actions > Release > Run workflow**.
+3. The workflow runs the tests, checks the tag matches `package.json`, then
+   builds Windows (`.msi` and `-setup.exe`), macOS (one universal `.dmg` for
+   Apple Silicon and Intel) and Linux (`.AppImage`, `.deb`, `.rpm`).
+4. They're attached to a draft release: publish it from the **Releases** page.
+
+Builds are unsigned for now, so Windows SmartScreen and macOS Gatekeeper warn
+on first run. Signing and the auto-updater are switched on with repository
+secrets: see [docs/RELEASING.md](docs/RELEASING.md) for the full how-to.
 
 ## Starting a game
 
@@ -147,23 +167,35 @@ steps (a player, enemies, a level in a game mode, a boss, no problems).
       `selectin`/`selectout` and doesn't read `left`/`right` in
       `spdirection` (the editor always writes 0/1). Most have a **Fix**.
     - Undo/Redo (Ctrl+Z / Ctrl+Y) in this editor covers all three files.
-17. **Colours.** An entity's **Colours** tab shows a sprite in every colour
+17. **Screen size.** Open `data/video.txt` (Game Builder > **Settings** >
+    **Screen size**) to pick the game's resolution from cards instead of
+    typing a number: the seven built-in modes (320×240 up to 960×540), or a
+    custom size from a list (the engine's "debug video mode"; HUD and select
+    screen defaults are laid out for 320×240, so position those yourself). An
+    invalid `video` value, which stops the engine, is flagged until you pick
+    a size. Drop-downs set the scenes and backgrounds folders and the levels and
+    models files, defaulting to the engine's own. Lines the engine skips
+    (`colourdepth` and `forcemode`, which get a **Remove** button, and
+    unknown commands) are listed with a link to the line. If
+    `data/videopc.txt` exists, the page says so: Windows and Linux read it
+    instead of `video.txt`, and the editor's previews use its size.
+18. **Colours.** An entity's **Colours** tab shows a sprite in every colour
     set (`alternatepal` images and legacy `remap` lines). Click a colour in
     the sprite or the swatches to pick it (Shift+click for more, e.g. every
     shade of a shirt), then change it or shift hue, saturation and lightness.
     **Save as new colour set** writes `<name>_palN` next to the sprites and adds
     the `alternatepal` line; only the palette bytes change, never the pixels.
-18. **Fix for 4.0.** Problems for old commands with a known replacement get a
+19. **Fix for 4.0.** Problems for old commands with a known replacement get a
     **Fix** button, and **Fix all for 4.0** rewrites them across the module
     (`counterframe` → `counterrange`, `dot` → `attack.damage.recursive.*`).
     Fixes are unsaved and undoable until you save.
-19. **Live reload.** Open files that change on disk (edited in another
+20. **Live reload.** Open files that change on disk (edited in another
     program) reload by themselves unless you have unsaved edits there, in
     which case you get a warning. Images and the file list refresh when you
     come back to the editor window. OpenBOR only reads files at startup, so
     **Restart on save** closes the running game and starts it again each time
     you save; **■ Stop** closes it.
-20. **Plugins.** JavaScript files in `<module>/.openbor-editor/plugins/` add
+21. **Plugins.** JavaScript files in `<module>/.openbor-editor/plugins/` add
     commands to the **Tools** menu and can react to open, save and play.
     **Tools > Plugins…** creates a commented example. Plugins can read and
     write module files, so they only run after you trust them, and any change
@@ -177,6 +209,16 @@ When a module opens, every entity, level and levels.txt file is checked:
 - **Commands 4.0 doesn't recognise** (warning). Usually from 3.x mods or typos. Known
   replacements get a hint, e.g. `counterframe` → `counterrange`, `dot` → `attack.damage.recursive.*`.
 - **Missing files** (error): any `data/...` path that isn't in the module.
+
+Where 3.x and 4.0 behave differently, the editor says so in place:
+
+- **▶ Play** notes when the module uses commands 4.0 doesn't recognise and
+  suggests trying a 3.x engine from the **Engine** menu if the game misbehaves.
+- The **Select screens** editor tags 4.0-only `selectin`/`selectout` animations
+  and writes `spdirection` as 0/1, which 3.x reads.
+- The **Screen size** page explains that 3.0 Build 6391 has the same modes,
+  while the mode comments in old PSP 3.x templates (such as "0 = 480x240")
+  number them differently.
 
 Problems show in the **⚠ Problems** panel (click one to jump to the line), as badges in the
 entity list and as squiggles in the Text view. The command lists come from the engine source:
@@ -211,6 +253,11 @@ The **Engine** menu lists every OpenBOR.exe found next to the module and under
 | `src/components/GameBuilder.tsx` | Game Builder home and section pages |
 | `src/components/NewGame.tsx` | Start screen and New Game wizard |
 | `src/core/scene.ts` | Cutscene and select screen files |
+| `src/core/selectScreen.ts` | Select screen model across levels.txt, models.txt and select files, with its checks |
+| `src/components/SelectScreenEditor.tsx` | Select screen preview and panels |
+| `src/components/NewSelectWizard.tsx` | **+ Add select screen** wizard |
+| `src/core/video.ts` | `video.txt` / `videopc.txt` modes and settings |
+| `src/components/VideoSettingsView.tsx` | Screen size page |
 | `src/core/indexed.ts` | GIF/PNG palette decoding and palette swaps |
 | `src/core/migrate.ts` | One-click fixes for 3.x commands |
 | `src/plugins.ts` | Plugin loader and the `editor` API plugins get |
@@ -235,4 +282,6 @@ The **Engine** menu lists every OpenBOR.exe found next to the module and under
   `alternatepal` images.
 - New Game: placeholder art only (no sprite import in the wizard yet: copy
   sprites into the character's folder, then use **Image…** and **+ Frames**).
-- Scenes: `video` steps and select screen `load` lines are edited in Text view.
+- Scenes: `video` steps are edited in Text view.
+- Select screens: the engine has no icon grid (one character per player,
+  cycling in models.txt order), so grid-style screens need scripts.
