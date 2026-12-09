@@ -169,7 +169,8 @@ export function soundFiles(files: string[]): { music: string[]; sounds: string[]
 
 /** Game-wide settings files (those that exist), with plain names. */
 export const SETTINGS_FILES: { path: string; title: string; blurb: string }[] = [
-  { path: "data/video.txt", title: "Screen size", blurb: "Resolution and colour depth." },
+  { path: "data/video.txt", title: "Screen size", blurb: "Resolution and where scenes and backgrounds live." },
+  { path: "data/videopc.txt", title: "Screen size (PC)", blurb: "Replaces video.txt on Windows and Linux." },
   { path: "data/levels.txt", title: "Game modes & HUD", blurb: "Level order, lives, credits, life bar positions." },
   { path: "data/models.txt", title: "Entity list & limits", blurb: "Which characters load, and engine limits." },
   { path: "data/menu.txt", title: "Menus", blurb: "Title and options menus." },
