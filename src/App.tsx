@@ -3,7 +3,7 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { listen } from "@tauri-apps/api/event";
 import { api, inTauri } from "./api";
 import { TextDoc, parseText, serialize, replaceLine, rewriteArgs } from "./core/text";
-import { parseEntity, setFrameProp, FrameProp, FrameState } from "./core/entity";
+import { parseEntity, setFrameProp, setFrameBox, FrameProp, FrameState, AttackBox, Box } from "./core/entity";
 import { parseModels, addEntry, ModelsFile } from "./core/models";
 import { FileIndex, buildIndex, resolveRef, joinPath } from "./core/paths";
 import { loadSprite, clearSpriteCache, Sprite } from "./images";
@@ -334,6 +334,16 @@ export default function App() {
   const setProp = (prop: FrameProp, value: FrameState[FrameProp]) => {
     if (!od || !entity) return;
     applyDoc(setFrameProp(od.doc, entity, animIdx, frameIdx, prop, value));
+  };
+
+  // collision.index slot edited in animations that use the 4.0 collision properties.
+  const [boxSlot, setBoxSlot] = useState(0);
+  useEffect(() => setBoxSlot(0), [current, animIdx]);
+  const setBox = (prop: "bbox" | "attack", value: Box | AttackBox | null) => {
+    if (!od || !entity) return;
+    const a = entity.anims[animIdx];
+    if (!a?.advancedCollision || boxSlot === 0) return setProp(prop, value as FrameState[FrameProp]);
+    applyDoc(setFrameBox(od.doc, entity, animIdx, frameIdx, prop, boxSlot, value));
   };
 
   const undo = useCallback(() => {
@@ -1405,6 +1415,19 @@ export default function App() {
     setStatus(`Created ${r.rel}${usedIn.length ? `, opening ${usedIn.reverse().join(", ")}` : ""}. Save to write it.`);
   };
 
+  /** Edit a module file through the undo history, loading it first when it isn't open. */
+  const editFile = async (rel: string, fn: (doc: TextDoc) => TextDoc) => {
+    const o = await loadOpenDoc(rel);
+    setDocs((d) => {
+      const cur = d[rel] ?? o;
+      const doc = fn(cur.doc);
+      if (doc === cur.doc) return d;
+      return { ...d, [rel]: { ...cur, doc, past: [...cur.past.slice(-199), cur.doc], future: [] } };
+    });
+    multiUndo.current = [...multiUndo.current.slice(-199), rel];
+    multiRedo.current = [];
+  };
+
   const selectEditor = (fixed: boolean) => (
     <SelectScreenEditor
       key={selectRel ?? "default"}
@@ -1431,6 +1454,10 @@ export default function App() {
       onNewSelectFile={newSelectScreen}
       openText={(rel) => (openFile(rel), setView("text"))}
       openFile={(rel) => (openFile(rel), setView("visual"))}
+      root={root}
+      editFile={editFile}
+      onFilesWritten={(rels) => setIndex((ix) => (rels.every((r) => ix.files.includes(r)) ? ix : buildIndex([...ix.files, ...rels.filter((r) => !ix.files.includes(r))])))}
+      onStatus={setStatus}
     />
   );
 
@@ -1871,8 +1898,8 @@ export default function App() {
                         onion={onionOn && prevFrame ? { state: prevFrame.state, sprite: onionSprite } : null}
                         tool={tool}
                         zoom={zoom}
-                        boxesLocked={anim.advancedCollision}
-                        onCommit={(p, v) => setProp(p, v as FrameState[FrameProp])}
+                        slot={anim.advancedCollision ? boxSlot : 0}
+                        onCommit={(p, v) => (p === "offset" ? setProp(p, v as FrameState[FrameProp]) : setBox(p, v as Box | AttackBox | null))}
                         onZoom={setZoom}
                       />
                       <div className="timeline">
@@ -1883,7 +1910,7 @@ export default function App() {
                           {anim.frames.map((f, i) => (
                             <button
                               key={f.line}
-                              className={`fr ${i === frameIdx ? "on" : ""} ${f.state.attack ? "has-hit" : ""}`}
+                              className={`fr ${i === frameIdx ? "on" : ""} ${f.state.attack || f.state.slots?.some((s) => s.kind === "attack" && s.box) ? "has-hit" : ""}`}
                               onClick={() => (setPlaying(false), setFrameIdx(i))}
                               title={`${f.path}\ndelay ${f.state.delay}`}
                             >
@@ -1925,7 +1952,7 @@ export default function App() {
                         </span>
                       </div>
                     </div>
-                    <Inspector anim={anim} frame={frame} frameIndex={frameIdx} onSet={setProp} />
+                    <Inspector anim={anim} frame={frame} frameIndex={frameIdx} onSet={setProp} slot={anim.advancedCollision ? boxSlot : 0} onSlot={setBoxSlot} onBox={setBox} />
                   </div>
                 )
               )}

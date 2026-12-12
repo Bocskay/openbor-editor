@@ -8,7 +8,7 @@
  * carries into the next animation.
  */
 import { TextDoc, tokenize, replaceLine, insertLine, deleteLine, rewriteArgs } from "./text";
-import { Entity, Frame, FrameProp, FrameState, parseEntity, setFrameProp } from "./entity";
+import { Entity, Frame, FrameProp, FrameState, parseEntity, setFrameProp, setFrameBox, attackOfSlot, bodyOfSlot } from "./entity";
 
 const PROPS: FrameProp[] = ["offset", "delay", "bbox", "attack"];
 /** Commands that apply to the next frame only, so they belong to that frame. */
@@ -175,9 +175,22 @@ export function duplicateFrame(doc: TextDoc, entity: Entity, animIndex: number, 
   return insertFrames(doc, entity, animIndex, frameIndex, [entity.anims[animIndex].frames[frameIndex].path]);
 }
 
-/** Give frame `index` the image, state and one-shot lines of `src`, re-parsing between steps. */
-function assignFrame(doc: TextDoc, animIndex: number, frameIndex: number, src: { path: string; state: FrameState }): TextDoc {
+/** Give frame `index` the image and state of `src`, re-parsing between steps. */
+export function assignFrame(doc: TextDoc, animIndex: number, frameIndex: number, src: { path: string; state: FrameState }): TextDoc {
   for (const p of PROPS) doc = setFrameProp(doc, parseEntity(doc), animIndex, frameIndex, p, src.state[p] as never);
+  // 4.0 collision slots beyond slot 0 (set above as bbox/attack).
+  const target = parseEntity(doc).anims[animIndex];
+  if (target?.advancedCollision) {
+    const keys = new Set<string>();
+    for (const s of [...(src.state.slots ?? []), ...(target.frames[frameIndex].state.slots ?? [])]) if (s.index > 0) keys.add(`${s.kind}:${s.index}`);
+    for (const k of keys) {
+      const [kind, idx] = k.split(":");
+      const index = +idx;
+      const prop = kind === "body" ? "bbox" : "attack";
+      const value = kind === "body" ? bodyOfSlot(src.state.slots, index) : attackOfSlot(src.state.slots, index);
+      doc = setFrameBox(doc, parseEntity(doc), animIndex, frameIndex, prop, index, value);
+    }
+  }
   return setFramePath(doc, parseEntity(doc), animIndex, frameIndex, src.path);
 }
 

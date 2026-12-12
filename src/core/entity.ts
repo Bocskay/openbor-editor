@@ -7,7 +7,8 @@
  * each `anim`; `delay` carries over from the previous animation.
  */
 import { TextDoc, tokenize, commandOf, replaceLine, insertLine, rewriteArgs } from "./text";
-import { scanCommands } from "./scan";
+import { scanCommands, CommandLine } from "./scan";
+import { analyzeAnim, setSlotValues, slotOf, boxValues, CollisionSlot, BoxStyle } from "./collision";
 
 export interface Box {
   x: number;
@@ -21,6 +22,8 @@ export interface AttackBox extends Box {
   command: string;
   /** All arguments as written, so damage, knockdown and the rest survive edits. */
   args: string[];
+  /** Syntax of the line(s) setting this box, in animations that use the 4.0 collision properties. */
+  style?: BoxStyle;
 }
 
 export interface FrameState {
@@ -28,6 +31,11 @@ export interface FrameState {
   delay: number;
   bbox: Box | null;
   attack: AttackBox | null;
+  /**
+   * Every collision slot (collision.index) on this frame, in animations that
+   * use the 4.0 collision properties. `bbox`/`attack` above are slot 0.
+   */
+  slots?: CollisionSlot[];
 }
 
 export type FrameProp = "offset" | "delay" | "bbox" | "attack";
@@ -49,7 +57,7 @@ export interface Anim {
   end: number;
   frames: Frame[];
   loop: string[] | null;
-  /** Uses collision.index / attack.* / bbox.* commands that this editor does not edit visually yet. */
+  /** Uses the 4.0 collision.index / attack.* / bbox.* commands (OpenBOR 4.0 only). Boxes then go through collision.ts. */
   advancedCollision: boolean;
 }
 
@@ -102,12 +110,17 @@ export function parseEntity(doc: TextDoc): Entity {
   let delay = 0;
   let state: FrameState = { offset: { x: 0, y: 0 }, delay: 0, bbox: null, attack: null };
   let pending: Partial<Record<FrameProp, number>> = {};
+  const commands = scanCommands(doc);
+  const animCommands = new Map<Anim, typeof commands>();
 
-  scanCommands(doc).forEach(({ line: i, command: cmd, args }) => {
+  commands.forEach((c) => {
+    const { line: i, command: cmd, args } = c;
+    if (anim && cmd !== "anim") animCommands.get(anim)!.push(c);
     if (cmd === "anim") {
       if (anim) anim.end = i;
       anim = { name: args[0] ?? "", line: i, end: doc.lines.length, frames: [], loop: null, advancedCollision: false };
       anims.push(anim);
+      animCommands.set(anim, []);
       state = { offset: { x: 0, y: 0 }, delay, bbox: null, attack: null };
       pending = {};
       return;
@@ -143,7 +156,75 @@ export function parseEntity(doc: TextDoc): Entity {
     const p = propOf(cmd);
     if (p) pending = { ...pending, [p]: i };
   });
+  for (const a of anims) if (a.advancedCollision) applyCollision(doc, a, animCommands.get(a));
   return { header, anims };
+}
+
+/** Slot 0's attack as the AttackBox the editor shows (args synthesised for the property style). */
+function slotAttack(s: CollisionSlot | undefined): AttackBox | null {
+  if (!s?.box) return null;
+  const v = s.values;
+  if (s.style === "legacy" && s.legacy && s.legacy.args[0]?.toLowerCase() !== "none") {
+    const args = s.legacy.args.slice();
+    while (args.length < 6) args.push("0");
+    [args[0], args[1], args[2], args[3], args[4]] = [v.x, v.y, v.w, v.h, v.damage].map(String);
+    if (s.legacy.command !== "blast") args[5] = String(v.knockdown);
+    return { ...s.box, command: s.legacy.command, args, style: s.style };
+  }
+  return { ...s.box, command: "attack", args: [v.x, v.y, v.w, v.h, v.damage, v.knockdown].map(String), style: s.style };
+}
+
+/** Any slot's attack box as an AttackBox (for the Inspector and canvas). */
+export function attackOfSlot(slots: CollisionSlot[] | undefined, index: number): AttackBox | null {
+  return slotAttack(slotOf(slots, "attack", index));
+}
+
+/** Any slot's body box. */
+export function bodyOfSlot(slots: CollisionSlot[] | undefined, index: number): Box | null {
+  return slotOf(slots, "body", index)?.box ?? null;
+}
+
+/**
+ * Animations using the 4.0 collision properties: read boxes the engine's way
+ * (per collision.index slot). Box lines there may set several slots or only
+ * part of a box, so they are not tracked in propLines; edits go through
+ * setSlotValues instead.
+ */
+function applyCollision(doc: TextDoc, anim: Anim, commands?: CommandLine[]): void {
+  const ac = analyzeAnim(doc, anim, commands);
+  anim.frames.forEach((f, i) => {
+    const slots = ac.frames[i]?.slots ?? [];
+    f.state = { ...f.state, slots, bbox: bodyOfSlot(slots, 0), attack: slotAttack(slotOf(slots, "attack", 0)) };
+    const rest = { ...f.propLines };
+    delete rest.bbox;
+    delete rest.attack;
+    f.propLines = rest;
+  });
+}
+
+/** Set a box of any collision slot on one frame of an animation that uses the 4.0 collision properties. */
+export function setFrameBox(
+  doc: TextDoc,
+  entity: Entity,
+  animIndex: number,
+  frameIndex: number,
+  prop: "bbox" | "attack",
+  index: number,
+  value: Box | AttackBox | null,
+): TextDoc {
+  const anim = entity.anims[animIndex];
+  const kind = prop === "bbox" ? "body" : "attack";
+  const vals: Record<string, number> = { ...boxValues(value) };
+  let command: string | undefined;
+  if (prop === "attack" && value) {
+    const a = value as AttackBox;
+    if (a.args) {
+      vals.damage = parseInt(a.args[4] ?? "0", 10) || 0;
+      if (a.command !== "blast") vals.knockdown = parseInt(a.args[5] ?? "0", 10) || 0;
+    }
+    if (a.command) command = a.command;
+  }
+  return setSlotValues(doc, anim, frameIndex, kind, index, vals, command);
 }
 
 /** Arguments to write for a property value. */
@@ -198,6 +279,9 @@ export function setFrameProp<P extends FrameProp>(
   value: FrameState[P],
 ): TextDoc {
   const anim = entity.anims[animIndex];
+  if (anim.advancedCollision && (prop === "bbox" || prop === "attack")) {
+    return setFrameBox(doc, entity, animIndex, frameIndex, prop as "bbox" | "attack", 0, value as Box | AttackBox | null);
+  }
   const frame = anim.frames[frameIndex];
   let next: Frame | undefined = anim.frames[frameIndex + 1];
   // Delay is the one property that carries into the next animation.

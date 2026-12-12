@@ -85,6 +85,12 @@ steps (a player, enemies, a level in a game mode, a boss, no problems).
 4. Tools: **Anchor** (1) drags the sprite against the anchor cross,
    **Body box** (2) and **Attack box** (3) draw a new box, drag inside to move, or
    drag the corner square to resize. Exact numbers are in the panel on the right.
+   Animations written with OpenBOR 4.0's box properties (`bbox.position.x`,
+   `attack.size.y`, `attack.coordinates`, `collision.index`...) are edited the
+   same way, and saved in that same style. **Collision slot** picks which
+   `collision.index` box you edit (the others show dashed), and **+** adds
+   another hit or body box on the same frame. 3.x engines don't read these
+   properties, so the panel warns when an animation uses them.
 5. **+ Anim**, **Rename**, **Copy** and **Delete** manage animations. Under the
    timeline, **+ Frames** adds frames from images (Shift+click picks a range),
    ◀ ▶ reorder, **Dup** duplicates, **Image…** swaps the sprite and ✕ deletes.
@@ -155,6 +161,19 @@ steps (a player, enemies, a level in a game mode, a boss, no problems).
       ↑ ↓ change it) with tick boxes for `allowselect`. Ticking a `know`
       player adds the `load` line it needs. Tags show `know`, `secret`, no
       `waiting` pose, colour sets, and 4.0-only `selectin`/`selectout`.
+    - **Portrait pack** gives each player matching select-screen art in
+      the neon cyberpunk roster style: a framed roster card in its active,
+      inactive (dimmed, grey frame) and selected (bright frame, corner mark)
+      states, an unframed display bust, and HUD icons (`icon`, `icondie`),
+      saved in a `select` folder next to the character. It also adds the
+      choosing pose (`anim waiting`, from idle, 1× or enlarged 2×) and a
+      picked flash (`anim select`). **Make…** opens the pack for one character:
+      start from any of its frames or from any picture (big truecolour art is
+      shrunk and turned into a 255-colour palette image), drag the crop, pick
+      the frame colour and sizes, and preview every state. **Make the rest
+      from sprites** does every character without a pack in one go. Existing
+      `waiting` / `select` / `icon` are kept unless you tick **Replace**.
+      The preview shows the picked pose once a player is marked ready.
     - **Game mode** sets players (1-4), "no same character", "different
       colour for the same character" (`nosame`), `ifcomplete`, and which
       screen the mode starts with. **Whole game** sets colour select
@@ -244,6 +263,7 @@ The **Engine** menu lists every OpenBOR.exe found next to the module and under
 |---|---|
 | `src/core/text.ts` | Lossless line model and tokenizer |
 | `src/core/entity.ts` | Entity/animation model and frame edits (`setFrameProp`) |
+| `src/core/collision.ts` | OpenBOR 4.0 box properties (`collision.index`, `attack.*`, `bbox.*`): per-slot reading and style-keeping edits |
 | `src/core/models.ts` | `models.txt` reader |
 | `src/core/level.ts` | Stage model: layers, walls, holes, basemaps, spawn entries |
 | `src/core/levelOrder.ts` | `levels.txt` sets and HUD positions |
@@ -256,6 +276,8 @@ The **Engine** menu lists every OpenBOR.exe found next to the module and under
 | `src/core/selectScreen.ts` | Select screen model across levels.txt, models.txt and select files, with its checks |
 | `src/components/SelectScreenEditor.tsx` | Select screen preview and panels |
 | `src/components/NewSelectWizard.tsx` | **+ Add select screen** wizard |
+| `src/core/portraits.ts` | Portrait pack: roster cards, bust, icons, palette conversion, entity edits |
+| `src/components/PortraitPack.tsx` | Portrait pack dialog |
 | `src/core/video.ts` | `video.txt` / `videopc.txt` modes and settings |
 | `src/components/VideoSettingsView.tsx` | Screen size page |
 | `src/core/indexed.ts` | GIF/PNG palette decoding and palette swaps |
@@ -270,7 +292,6 @@ The **Engine** menu lists every OpenBOR.exe found next to the module and under
 
 ## Not done yet
 
-- Newer `collision.index` / `attack.*` property style: shown, but edit those boxes in Text view.
 - `move`/`movea`/`movez` don't travel with a moved frame. (Frame-number commands
   such as `jumpframe` and `loop` start/end are renumbered automatically.)
 - Stages: less common spawn-entry commands (per-player spawns, entry scripts)
@@ -284,4 +305,6 @@ The **Engine** menu lists every OpenBOR.exe found next to the module and under
   sprites into the character's folder, then use **Image…** and **+ Frames**).
 - Scenes: `video` steps are edited in Text view.
 - Select screens: the engine has no icon grid (one character per player,
-  cycling in models.txt order), so grid-style screens need scripts.
+  cycling in models.txt order), so grid-style screens need scripts. The
+  portrait pack's roster cards are ready for such a script, but the editor
+  doesn't write one.

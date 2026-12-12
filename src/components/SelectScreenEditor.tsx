@@ -14,6 +14,10 @@ import * as Sc from "../core/scene";
 import * as S from "../core/selectScreen";
 import { loadSprite, Sprite } from "../images";
 import { MusicField, useBlobUrl } from "./SceneView";
+import { api } from "../api";
+import { clearSpriteCache } from "../images";
+import * as PP from "../core/portraits";
+import { PortraitPackDialog, PackTarget, defaultPack } from "./PortraitPack";
 
 export interface SelectScreenProps {
   /** Select file being edited (module-relative), or null for the engine's default screen. */
@@ -42,6 +46,12 @@ export interface SelectScreenProps {
   onNewSelectFile: (setLine: number | null) => void;
   openText: (rel: string) => void;
   openFile: (rel: string) => void;
+  /** Module folder (absolute), for writing portrait pack images. */
+  root: string | null;
+  /** Edit any module file through the undo history (loads it if it isn't open). */
+  editFile: (rel: string, fn: (doc: TextDoc) => TextDoc) => Promise<void>;
+  onFilesWritten: (rels: string[]) => void;
+  onStatus: (msg: string) => void;
 }
 
 const asRef = (rel: string) => "data/" + rel.slice(5);
@@ -138,7 +148,10 @@ export function SelectScreenEditor(p: SelectScreenProps) {
   const maxPlayers = Math.max(1, Math.min(S.MAX_PLAYERS, mode?.maxPlayers ?? 2));
   const lastMax = modes.length ? modes[modes.length - 1].maxPlayers : 2;
   const layout = useMemo(() => S.selectLayout(p.levels, p.models, p.screen, lastMax), [p.levels, p.models, p.screen, lastMax]);
-  const chars = useChars(p.models, p.resolve, p.readDoc, 0);
+  const [charVer, setCharVer] = useState(0);
+  const chars = useChars(p.models, p.resolve, p.readDoc, charVer);
+  const [packFor, setPackFor] = useState<PackTarget | null>(null);
+  const [packBusy, setPackBusy] = useState(false);
   const [afterWin, setAfterWin] = useState(false);
   const roster = useMemo(() => S.roster(chars, sel, mode, afterWin ? 99 : 0), [chars, sel, mode, afterWin]);
   const colourSelect = !!p.models?.settings.some((s) => s.command === "colourselect" && s.args[0] !== "0");
@@ -282,11 +295,59 @@ export function SelectScreenEditor(p: SelectScreenProps) {
     applyModels(replaceLine(replaceLine(p.modelsDoc, a.line, tb), b.line, ta));
   };
 
+  // ---------- portrait packs ----------
+  const accentFor = (c: S.SelectChar) => PP.ACCENTS[Math.max(0, players.indexOf(c)) % PP.ACCENTS.length].rgb;
+  const packFile = (c: S.SelectChar, f: string) => {
+    if (!c.rel) return null;
+    const rel = `${PP.packDir(c.rel)}/${f}`;
+    return p.files.some((x) => x.toLowerCase() === rel.toLowerCase()) ? rel : null;
+  };
+  const writePack = async (c: { name: string; rel: string }, pack: PP.Pack, parts: PP.PackParts) => {
+    if (!p.root) throw new Error("Open a game folder first.");
+    for (const im of pack.images) await api.writeBytes(p.root, im.rel, PP.png(im.image));
+    clearSpriteCache();
+    p.onFilesWritten(pack.images.map((i) => i.rel));
+    await p.editFile(c.rel, (d) => PP.applyPack(d, pack, parts));
+    setCharVer((v) => v + 1);
+  };
+  const makeAllPacks = async () => {
+    const todo = players.filter((c) => c.rel && !packFile(c, PP.PACK_FILES.active));
+    setPackBusy(true);
+    let made = 0;
+    const failed: string[] = [];
+    for (const c of todo) {
+      try {
+        const doc = await p.readDoc(c.rel!);
+        const pack = doc ? await defaultPack({ name: c.name, rel: c.rel! }, parseEntity(doc), p.absFor, accentFor(c)) : null;
+        if (!pack) throw new Error("no frames");
+        await writePack({ name: c.name, rel: c.rel! }, pack, { icons: true, waiting: true, pick: true, replace: false });
+        made++;
+      } catch {
+        failed.push(c.name);
+      }
+    }
+    setPackBusy(false);
+    p.onStatus(`Made ${made} portrait pack${made === 1 ? "" : "s"}${failed.length ? `; couldn't for ${failed.join(", ")}` : ""}. Save to keep the character changes.`);
+  };
+
   const slot = layout.slots[selSlot];
   const counts = { error: issues.filter((i) => i.severity === "error").length, warning: issues.filter((i) => i.severity === "warning").length };
 
   return (
     <div className="ss-view">
+      {packFor && (
+        <PortraitPackDialog
+          target={packFor}
+          readDoc={p.readDoc}
+          absFor={p.absFor}
+          accent={accentFor(players.find((c) => c.rel === packFor.rel) ?? players[0])}
+          onMake={async (pack, parts) => {
+            await writePack(packFor, pack, parts);
+            p.onStatus(`Made ${packFor.name}'s portrait pack in ${pack.dir}. Save to keep the character changes.`);
+          }}
+          onClose={() => setPackFor(null)}
+        />
+      )}
       <div className="tools">
         {!p.fixed && (
           <label className="ss-pick">
@@ -492,6 +553,40 @@ export function SelectScreenEditor(p: SelectScreenProps) {
             )}
           </section>
 
+          <section>
+            <h4>Portrait pack</h4>
+            <ul className="ss-roster pp-list">
+              {players.map((c, i) => {
+                const cards = [PP.PACK_FILES.active, PP.PACK_FILES.inactive, PP.PACK_FILES.selected].map((f) => packFile(c, f));
+                return (
+                  <li key={c.name + i}>
+                    {cards[0] ? (
+                      cards.map((r, k) => <Icon key={k} abs={r ? p.absFor(r) : null} size={28} />)
+                    ) : (
+                      <span className="muted small pp-none">no pack</span>
+                    )}
+                    <span className="ss-cname" title={c.rel ?? ""}>
+                      {c.name}
+                    </span>
+                    <span className="spacer" />
+                    <button disabled={!c.rel || !p.root} onClick={() => c.rel && setPackFor({ name: c.name, rel: c.rel })} title="Make or redo this character's portrait pack">
+                      {cards[0] ? "Redo…" : "Make…"}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+            {players.some((c) => c.rel && !packFile(c, PP.PACK_FILES.active)) && (
+              <button disabled={packBusy || !p.root} onClick={makeAllPacks} title="Neon-framed cards from each character's idle sprite, one colour each">
+                {packBusy ? "Making…" : "Make the rest from sprites"}
+              </button>
+            )}
+            <p className="muted small">
+              Roster cards in three states (active, inactive, selected), a bust and HUD icons, saved in each character's <code>select</code> folder. The choosing pose (waiting) and picked flash
+              (select) play on this screen.
+            </p>
+          </section>
+
           {mode && p.levels && lo && (
             <section>
               <h4>
@@ -656,17 +751,19 @@ function SlotView({
   startDrag: (e: React.PointerEvent, k: DragKind, player: number) => void;
   absFor: (ref: string) => string | null;
 }) {
-  const poseAbs = joined && ch?.pose ? absFor(ch.pose.path) : null;
+  // Once picked, the last frame of anim select stays on screen.
+  const pose = ready && ch?.pickPose ? { ...ch.pickPose, anim: "select" } : ch?.pose;
+  const poseAbs = joined && pose ? absFor(pose.path) : null;
   const loaded = useSprite(poseAbs);
   const sprite = loaded || null;
   const iconSprite = useSprite(joined && ch?.icon ? absFor(ch.icon) : null) || null;
   // No picture (missing image or no frames): a placeholder figure so the slot can still be placed.
-  const missing = joined && !!ch && (!ch.pose || !poseAbs || loaded === false);
+  const missing = joined && !!ch && (!pose || !poseAbs || loaded === false);
   const col = SLOT_COLOURS[s.player];
   const [cx, cz] = live("char", s);
   const [rx, ry] = live("ready", s);
   const flip = s.facing === "left";
-  const off = ch?.pose?.offset ?? { x: 0, y: 0 };
+  const off = pose?.offset ?? { x: 0, y: 0 };
   const text = (k: DragKind, label: string, title: string) => {
     const [x, y] = live(k, s);
     return (
@@ -687,7 +784,7 @@ function SlotView({
           sprite={sprite}
           flip={flip}
           className={`ss-char ${on ? "on" : ""}`}
-          title={`P${s.player + 1}: ${ch?.name} (${ch?.pose?.anim}) at ${cx}, ${cz}`}
+          title={`P${s.player + 1}: ${ch?.name} (${pose?.anim}) at ${cx}, ${cz}`}
           style={{
             left: (flip ? cx - (sprite.width - off.x) : cx - off.x) * zoom,
             top: (cz - off.y) * zoom,
@@ -701,7 +798,7 @@ function SlotView({
         <div
           className="ss-missing"
           style={{ left: (cx - 16) * zoom, top: (cz - 64) * zoom, width: 32 * zoom, height: 64 * zoom, borderColor: col }}
-          title={`${ch?.name}: ${ch?.pose ? `image not found (${ch.pose.path})` : "no animation frames"}`}
+          title={`${ch?.name}: ${pose ? `image not found (${pose.path})` : "no animation frames"}`}
           onPointerDown={(e) => startDrag(e, "char", s.player)}
         >
           ?

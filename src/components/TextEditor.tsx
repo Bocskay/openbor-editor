@@ -26,6 +26,7 @@ function registerLanguage() {
         [/#.*$/, "comment"],
         [/^\s*anim\b/, "keyword.anim"],
         [/^\s*frame\b/, "keyword.frame"],
+        [/^\s*(collision\.index|(attack|bbox)\.(coordinates|position\.[xy]|size\.[xy]))(?![\w.])/i, "keyword.box"],
         [/^\s*(bbox|attack\d*|blast|shock|burn|freeze|steal)\b/, "keyword.box"],
         [/^\s*(offset|delay|loop|move|movea|movez|sound)\b/, "keyword"],
         [/^\s*(load|know)\b/, "keyword"],

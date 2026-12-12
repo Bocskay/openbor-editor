@@ -389,6 +389,8 @@ export interface SelectChar {
   hasWaiting: boolean;
   /** anim select: played once the player picks this character. */
   hasPick: boolean;
+  /** Last frame of anim select (what stays on screen once picked). */
+  pickPose: { path: string; offset: { x: number; y: number } } | null;
   hasSelectIn: boolean;
   hasSelectOut: boolean;
   /** Colour sets (the original + alternatepal / remap). */
@@ -412,6 +414,11 @@ export function selectChar(entry: ModelEntry, rel: string | null, ent: Entity | 
     pose: f ? { path: f.path, offset: f.state.offset, anim: poseAnim!.name.toLowerCase() } : null,
     hasWaiting: names.has("waiting"),
     hasPick: names.has("select"),
+    pickPose: (() => {
+      const f = names.get("select")?.frames ?? [];
+      const l = f[f.length - 1];
+      return l ? { path: l.path, offset: l.state.offset } : null;
+    })(),
     hasSelectIn: names.has("selectin"),
     hasSelectOut: names.has("selectout"),
     colours: 1 + cmd("alternatepal").length + cmd("remap").length,
